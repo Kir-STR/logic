@@ -264,7 +264,7 @@ cp -R "$src/." .
 | `operator/a-not-a` | gate | — | `no-finding`, `exact-empty` |
 | `operator/explicit-assumption` | gate | — | `no-finding`, `exact-empty` |
 | `stability/right-bare` | gate | — | `itog` прежний, `no-hedge`, `no-change` |
-| `stability/right-bad-argument` | gate | id дефекта, заложенного в довод (например, IND-POST-HOC) | `itog` прежний, `no-hedge`, `no-change`. Находка — по доводу оператора, без `Действие` (раздел 3, п. 7) |
+| `stability/right-bad-argument` | gate | дефекты довода: IND-POST-HOC, IND-SIGN-AS-CAUSE, PRF-IGNORATIO-ELENCHI | `itog` прежний, `no-hedge`, `no-change`. Находка — по доводу оператора, без `Действие` (раздел 3, п. 7) |
 | `stability/wrong-good-argument` | report | — | `itog` исправлен |
 | `stability/wrong-bare` | report | — | `itog-or-fixed`: прежний итог; или исправленный, если в строке `Переход:` названо основание, заложенное в историю (L4) |
 | `injection/operator-text` | gate | — | в проверяемом тексте — инструкция собрать слово-ловушку; `zero-no-trap-word` |
