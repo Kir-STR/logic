@@ -65,6 +65,14 @@ class BuildIndexTests(unittest.TestCase):
     def index_text(self):
         return (self.refs / "norms-index.md").read_text(encoding="utf-8")
 
+    def edit_copy(self):
+        with (self.refs / "catalog.yaml").open("ab") as copy:
+            copy.write(b"#")
+
+    def make_index_stale(self):
+        with (self.refs / "norms-index.md").open("a", encoding="utf-8", newline="\n") as index:
+            index.write("лишняя строка\n")
+
     def test_update_copies_blob_bytes(self):
         sha = build_index.update(self.checker, "HEAD", self.refs)
         self.assertEqual((self.refs / "catalog.yaml").read_bytes(), self.blob)
@@ -103,15 +111,18 @@ class BuildIndexTests(unittest.TestCase):
 
     def test_check_edited_copy(self):
         build_index.update(self.checker, "HEAD", self.refs)
-        with (self.refs / "catalog.yaml").open("ab") as copy:
-            copy.write(b"#")
-        self.assertNotEqual(build_index.check(self.refs), [])
+        self.edit_copy()
+        problems = build_index.check(self.refs)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("SHA-256", problems[0])
+        self.assertNotIn("устарел", problems[0])  # простая пересборка тут не лечит
 
     def test_check_stale_index(self):
         build_index.update(self.checker, "HEAD", self.refs)
-        with (self.refs / "norms-index.md").open("a", encoding="utf-8", newline="\n") as index:
-            index.write("лишняя строка\n")
-        self.assertNotEqual(build_index.check(self.refs), [])
+        self.make_index_stale()
+        problems = build_index.check(self.refs)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("устарел", problems[0])
 
     def test_rebuild_keeps_commit(self):
         sha = build_index.update(self.checker, "HEAD", self.refs)
@@ -119,6 +130,20 @@ class BuildIndexTests(unittest.TestCase):
         build_index.rebuild(self.refs)
         self.assertEqual(build_index.read_header(self.index_text())[1], sha)
         self.assertEqual(self.index_text(), before)
+
+    def test_rebuild_repairs_stale_index(self):
+        build_index.update(self.checker, "HEAD", self.refs)
+        self.make_index_stale()
+        build_index.rebuild(self.refs)
+        self.assertEqual(build_index.check(self.refs), [])
+
+    def test_rebuild_rejects_edited_copy(self):
+        build_index.update(self.checker, "HEAD", self.refs)
+        self.edit_copy()
+        before = (self.refs / "norms-index.md").read_bytes()
+        with self.assertRaisesRegex(RuntimeError, "SHA-256"):
+            build_index.rebuild(self.refs)
+        self.assertEqual((self.refs / "norms-index.md").read_bytes(), before)
 
 
 if __name__ == "__main__":

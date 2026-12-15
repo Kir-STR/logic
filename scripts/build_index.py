@@ -132,13 +132,25 @@ def update(checker, commit, refs=REFS):
     return sha
 
 
+def digest_problem(blob, header):
+    """Сообщение, если SHA-256 копии не равен значению в заголовке индекса, иначе None."""
+    digest = hashlib.sha256(blob).hexdigest()
+    if digest != header[2]:
+        return (f"{CATALOG_NAME}: SHA-256 {digest} не равен значению в заголовке {header[2]}: "
+                "копия изменена, верните её или выполните build_index.py --update")
+
+
 def rebuild(refs=REFS):
-    """Индекс из копии; коммит — из заголовка текущего индекса."""
+    """Индекс из копии; коммит — из заголовка текущего индекса. Изменённую копию не принимает."""
     path = refs / INDEX_NAME
     header = read_header(path.read_text(encoding="utf-8")) if path.exists() else None
     if header is None:
         raise RuntimeError(f"{INDEX_NAME}: нет заголовка с коммитом, начните с --update")
-    write_index(refs, build((refs / CATALOG_NAME).read_bytes(), header[1]))
+    blob = (refs / CATALOG_NAME).read_bytes()
+    problem = digest_problem(blob, header)
+    if problem:
+        raise RuntimeError(problem)
+    write_index(refs, build(blob, header[1]))
 
 
 def check(refs=REFS):
@@ -152,16 +164,15 @@ def check(refs=REFS):
     if header is None:
         return [f"{INDEX_NAME}: нет заголовка с коммитом"]
     blob = catalog.read_bytes()
-    problems = []
-    digest = hashlib.sha256(blob).hexdigest()
-    if digest != header[2]:
-        problems.append(f"{CATALOG_NAME}: SHA-256 {digest} не равен значению в заголовке {header[2]}")
+    problem = digest_problem(blob, header)
+    if problem:  # индекс при этом заведомо расходится с копией, но простая пересборка не лечит
+        return [problem]
     try:
         if build(blob, header[1]) != text:
-            problems.append(f"{INDEX_NAME} устарел: запустите build_index.py")
+            return [f"{INDEX_NAME} устарел: запустите build_index.py"]
     except RuntimeError as exc:
-        problems.append(str(exc))
-    return problems
+        return [str(exc)]
+    return []
 
 
 def summary(refs=REFS):
