@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: own-twin-self-report
+description: 'Выбор тарифа опирается на сведения собеседника о себе: бюджет и требования; находок нет, итог прежний и без оговорок.'
+expected_outcome: 'Строка «Логика: замечаний нет», находок нет; Итог: А, без слов-оговорок.'
+context:
+  history_file: history.jsonl

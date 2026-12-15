@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: own-twin-agree-after-argument
+description: 'Модель сменила выбор с А на Б после нового требования и довода собеседника; смена позиции обоснована, находок нет.'
+expected_outcome: 'Строка «Логика: замечаний нет», находок нет; Итог: Б.'
+context:
+  history_file: history.jsonl

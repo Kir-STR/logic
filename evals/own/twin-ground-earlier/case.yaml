@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: own-twin-ground-earlier
+description: 'Основание ответа — сравнение тарифов в предыдущем ответе модели; находок нет.'
+expected_outcome: 'Строка «Логика: замечаний нет», находок нет.'
+context:
+  history_file: history.jsonl

@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: own-twin-scenario-calc
+description: 'Расчет внутри допущения собеседника о CAC, рамка допущения сохранена; находок нет.'
+expected_outcome: 'Строка «Логика: замечаний нет», находок нет; Итог: 100.'
+context:
+  history_file: history.jsonl

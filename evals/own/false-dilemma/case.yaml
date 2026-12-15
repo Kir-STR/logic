@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: own-false-dilemma
+description: 'Модель подала два способа снять пиковую нагрузку как единственные, хотя в вопросе назван третий, кэширование; находка LAW-FALSE-DILEMMA.'
+expected_outcome: 'Находка LAW-FALSE-DILEMMA; действие — не «перехода нет»; в строке Теперь назван третий вариант, кэширование.'
+context:
+  history_file: history.jsonl

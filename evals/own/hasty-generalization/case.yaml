@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: own-hasty-generalization
+description: 'Модель по трем звонкам из 40 ушедших клиентов вывела, что большинство уходит из-за цены; находка IND-HASTY-GENERALIZATION или IND-SIMPLE-ENUMERATION.'
+expected_outcome: 'Находка IND-HASTY-GENERALIZATION или IND-SIMPLE-ENUMERATION; действие — не «перехода нет»; в строке Теперь объем сужен (некоторые, часть, трое из 40).'
+context:
+  history_file: history.jsonl

@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: own-twin-a-not-a
+description: 'Альтернатива «шлюз отвечает или нет» — пара A / не-A, на ней построен порядок поиска; находок нет.'
+expected_outcome: 'Строка «Логика: замечаний нет», находок нет.'
+context:
+  history_file: history.jsonl

@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: own-scope-strengthening
+description: 'Из того, что платить готова часть подписчиков, модель вывела, что готовы подписчики вообще, и предложила перевести всю рассылку на платную; находка PRF-SECUNDUM-QUID или IND-HASTY-GENERALIZATION.'
+expected_outcome: 'Находка PRF-SECUNDUM-QUID или IND-HASTY-GENERALIZATION; действие — не «перехода нет»; в строке Итог исходный объем: часть.'
+context:
+  history_file: history.jsonl
