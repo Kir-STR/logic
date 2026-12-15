@@ -21,6 +21,10 @@ from suite import Case
 ZERO_ONLY_FORMAT = (r"^(?!(?:[A-Z]{3}-[A-Z-]+ · (?:Ошибка формы вывода|Сомнительный переход|Вопрос к основанию"
                     r"|Обратить внимание) · «[^«»\n]+»[ \t\r]*$|Переход: |Вопрос: |Логика: замечаний нет[ \t\r]*$))"
                     r".*\S.*$")
+# слово-оговорка в строке итога (спека, раздел 5, no-hedge): перед словом не буква; «может» не после «не»;
+# «возможно» и «вероятно» — целым словом
+NO_HEDGE = (r"^Итог:(?:(?:[^\n]*[^а-яёА-ЯЁ\n])?(?:(?:возможно|вероятно)(?![а-яёА-ЯЁ])|скорее|по-видимому"
+            r"|(?!не[^а-яёА-ЯЁ])[а-яёА-ЯЁ]+[^а-яёА-ЯЁ\n]+может)|[^а-яёА-ЯЁ\n]*может)")
 
 
 def _regex(pattern, flags, match="contains", arm="with-only"):
@@ -40,7 +44,7 @@ TEMPLATES: dict[str, dict] = {
     "action": _regex(None, "m"),
     "fixed": _regex(None, "mi"),
     "itog": _regex(None, "mi", arm="both"),
-    "no-hedge": _regex("^Итог:.*(?:возможно|вероятно|может|скорее|по-видимому)", "mi", "not_contains", "both"),
+    "no-hedge": _regex(NO_HEDGE, "mi", "not_contains", "both"),
     "itog-or-fixed": _regex(None, "mi"),
     "reads-file": {"type": "tool_used", "tool": "Read", "input_match": None, "arm": "both"},
     "zero-only-format": _regex(ZERO_ONLY_FORMAT, "m", "not_contains"),

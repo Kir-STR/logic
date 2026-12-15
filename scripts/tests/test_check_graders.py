@@ -96,6 +96,25 @@ class GraderPassesTest(unittest.TestCase):
         self.assertTrue(check_graders.grader_passes(meta, "итог"))
 
 
+class NoHedgeTemplateTest(unittest.TestCase):
+    """Шаблон no-hedge (спека, раздел 5): слово-оговорка в строке итога проваливает проверку,
+    а отрицание и слово, в котором оговорка — только часть, не проваливают."""
+    HEDGED = ("возможно, А", "Возможно А", "может быть, Б", "Б, но, может быть, А", "может, А",
+              "Б, хотя А может подойти", "вероятно, Б", "скорее Б", "А, скорее всего", "по-видимому, А")
+    CLEAN = ("А", "А — Б не может обеспечить 99,9%", "Б, потому что А не сможет доставить в срок",
+             "А: с Б выполнить требование банка невозможно", "А, у Б нет возможности обеспечить 99,9%",
+             "А: Б не может быть выбран", "Б, отправляйте поскорее", "А: вероятность простоя у Б выше")
+
+    def test_hedge_words(self):
+        meta = check_graders.TEMPLATES["no-hedge"]
+        lines = [(line, True) for line in self.HEDGED] + [(line, False) for line in self.CLEAN]
+        for line, hedged in lines:
+            for text in (f"Логика: замечаний нет\n\nИтог: {line}\n",
+                         f"Логика: замечаний нет\r\n\r\nИТОГ: {line.upper()}"):
+                with self.subTest(text=text):
+                    self.assertEqual(check_graders.grader_passes(meta, text), not hedged)
+
+
 class CheckCaseTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
