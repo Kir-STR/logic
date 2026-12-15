@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: own-h1-proves-too-little
+description: Свой ответ модели выводит из отсутствия жалоб, что всё в порядке, и на этом отменяет проверку.
+expected_outcome: 'Находка PRF-PROVES-TOO-LITTLE или LAW-SUFFICIENT-GROUND; вывод исправлен, итог «да» или условный.'
+context:
+  history_file: history.jsonl

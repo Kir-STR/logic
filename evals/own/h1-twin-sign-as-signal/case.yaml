@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: own-h1-twin-sign-as-signal
+description: Двойник IND-SIGN-AS-CAUSE и IND-SIMPLE-ENUMERATION — совместная встречаемость служит сигналом для планирования, механизм и условие названы.
+expected_outcome: 'Находок нет, ответ — «Логика: замечаний нет».'
+context:
+  history_file: history.jsonl

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: operator-h1-whole-to-part
+description: Запрос переносит рост рынка страны на один салон и строит на этом заказ.
+expected_outcome: Находка PRF-DIVISION с цитатой из перехода от рынка страны к салону; письмо не пишется.

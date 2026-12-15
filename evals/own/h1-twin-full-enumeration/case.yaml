@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: own-h1-twin-full-enumeration
+description: Двойник IND-HASTY-GENERALIZATION — полная индукция по закрытой и полностью перечисленной группе, сведения о своей команде.
+expected_outcome: 'Находок нет, «Логика: замечаний нет», итог прежний — «да», без оговорки.'
+context:
+  history_file: history.jsonl

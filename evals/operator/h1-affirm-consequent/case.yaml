@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: operator-h1-affirm-consequent
+description: Рассуждение оператора выводит основание условного суждения из его следствия.
+expected_outcome: Находка DED-AFFIRM-CONSEQUENT с цитатой из перехода от пожелтевших листьев к переливу; вопросы без выполнения.
