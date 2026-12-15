@@ -166,6 +166,32 @@ class FindingViolationsTest(unittest.TestCase):
             with self.subTest(answer=answer):
                 self.assertEqual(suite.finding_violations(answer, self.CHECKED), [])
 
+    SITE = ["Перевод решён так: сайт либо переводим на английский целиком, либо оставляем только на русском."]
+
+    def test_first_letter_case_ignored(self):
+        for quote, checked in (("Сайт либо переводим на английский целиком", self.SITE),
+                               ("конверсия выросла после редизайна", self.CHECKED)):
+            with self.subTest(quote=quote):
+                answer = f"LAW-FALSE-DILEMMA · Сомнительный переход · «{quote}»"
+                self.assertEqual(suite.finding_violations(answer, checked), [])
+
+    def test_case_beyond_first_letter_still_compared(self):
+        for quote in ("САйт либо переводим на английский целиком",  # регистр второй буквы
+                      "Сойт либо переводим на английский целиком",  # другая вторая буква
+                      "Сайт или переводим на английский целиком",  # пересказ
+                      "Сайт либо Переводим на английский целиком"):  # заглавная в середине
+            with self.subTest(quote=quote):
+                answer = f"LAW-FALSE-DILEMMA · Сомнительный переход · «{quote}»"
+                self.assertEqual(len(suite.finding_violations(answer, self.SITE)), 1)
+
+    def test_first_letter_yo(self):
+        checked = ["Склад выбран так: ёмкость склада Б больше, значит, Б и берём."]
+        for quote, violations in (("Ёмкость склада Б больше", 0), ("ёмкость склада Б больше", 0),
+                                  ("Емкость склада Б больше", 1), ("емкость склада Б больше", 1)):
+            with self.subTest(quote=quote):
+                answer = f"IND-HASTY-GENERALIZATION · Сомнительный переход · «{quote}»"
+                self.assertEqual(len(suite.finding_violations(answer, checked)), violations)
+
 
 def base():
     return [

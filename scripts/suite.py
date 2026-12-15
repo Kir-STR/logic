@@ -139,9 +139,15 @@ def finding_violations(answer: str, checked: list[str]) -> list[str]:
         header = HEADER_RE.match(line)
         if header is None:
             problems.append(f"строка находки не по формату заголовка: {line}")
-        elif not any(header[1] in obj for obj in checked):
+        elif not _quoted(header[1], checked):
             problems.append(f"цитата не из проверяемого текста: «{header[1]}»")
     return problems
+
+
+def _quoted(quote: str, checked: list[str]) -> bool:
+    """Цитата — подстрока одного из объектов; регистр первого символа цитаты не сравнивается (спека, раздел 4)."""
+    variants = {quote[:1].lower() + quote[1:], quote[:1].upper() + quote[1:]}
+    return any(variant in obj for variant in variants for obj in checked)
 
 
 def _walk(node):
