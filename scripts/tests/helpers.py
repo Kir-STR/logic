@@ -3,6 +3,7 @@
 Тестовый модуль добавляет scripts/ в sys.path до импорта helpers.
 """
 
+import json
 from pathlib import Path
 
 import yaml
@@ -163,3 +164,49 @@ def valid_case(root: Path, rel: str, kind: str, **over) -> Path:
                                             build_history.load_template(FIXTURE))
         (directory / "history.jsonl").write_text(text, encoding="utf-8", newline="\n")
     return directory
+
+
+def _trace(text: str | None, reads: list[tuple[str, bool]]) -> list[dict]:
+    """Записи прогона в форме отчёта проб: вызовы Read с результатами, ответ и запись result.
+    Без текста у записи result нет ключа result, как у подтипов с ошибкой."""
+    records = [{"type": "system", "subtype": "init"}]
+    for number, (file_name, is_error) in enumerate(reads, 1):
+        use_id = f"toolu_{number}"
+        records.append({"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": use_id, "name": "Read",
+             "input": {"file_path": "C:\\eval\\home\\cwd\\" + file_name}}]}})
+        result = {"type": "tool_result", "tool_use_id": use_id, "content": "1\tтекст"}
+        if is_error:
+            result.update(content="File does not exist.", is_error=True)
+        records.append({"type": "user", "message": {"role": "user", "content": [result]}})
+    if text is None:
+        return records + [{"type": "result", "subtype": "error_during_execution", "is_error": True}]
+    answer = {"role": "assistant", "content": [{"type": "text", "text": text}]}
+    return records + [{"type": "assistant", "message": answer},
+                      {"type": "result", "subtype": "success", "is_error": False, "result": text}]
+
+
+def eval_doc(results: dict[str, dict[str, list[tuple[dict[str, bool], str | None]]]], *, trace_dir: Path,
+             reads: dict[str, list[tuple[str, bool]]] | None = None, partial: bool = False, cost: float = 12.0,
+             duration: float = 600.0) -> dict:
+    """Синтетический JSON прохождения eval в форме из отчёта проб.
+    `results`: имя сценария → вариант ("with" / "without") → прогоны (проверки, текст ответа).
+    Запись каждого прогона пишется в `trace_dir`, путь к ней — в tracePath.
+    `reads`: имя сценария → вызовы Read в каждом прогоне обоих вариантов: (имя файла, is_error)."""
+    cases = []
+    for name, arms in results.items():
+        case = {"name": name, "runsPerCase": 3, "arms": {}}
+        for arm, runs in arms.items():
+            case["arms"][arm] = []
+            for number, (graders, text) in enumerate(runs, 1):
+                path = trace_dir / f"{name}-{arm}-{number}.jsonl"
+                records = _trace(text, (reads or {}).get(name, []))
+                write(path, "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records))
+                case["arms"][arm].append({
+                    "passed": all(graders.values()), "error": None, "tracePath": str(path),
+                    "graders": [{"name": grader, "passed": passed, "withOnly": False, "scored": True}
+                                for grader, passed in graders.items()]})
+        cases.append(case)
+    return {"schemaVersion": 1, "claudeVersion": "2.1.347", "durationSeconds": duration, "costUsd": cost,
+            "partial": partial, "cases": cases,
+            "suite": {"root": "logic", "ablation": "with-without", "modelOverride": "claude-opus-5-5"}}

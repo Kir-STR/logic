@@ -1,0 +1,384 @@
+import contextlib
+import copy
+import io
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import report  # noqa: E402
+import suite  # noqa: E402
+from helpers import COMMON, eval_doc, regex, valid_case, write  # noqa: E402
+
+
+def passing(cases: list[suite.Case], runs: int = 3) -> dict:
+    """Результаты для eval_doc: все проверки прошли. С плагином — все проверки сценария, без плагина —
+    проверки arm: both; текст ответа — reference/pass.md."""
+    results = {}
+    for case in cases:
+        text = suite.read_text(case.path / "reference" / "pass.md")
+        both = [name for name, grader in case.graders.items() if grader.meta.get("arm") == "both"]
+        results[case.name] = {"with": [(dict.fromkeys(case.graders, True), text) for _ in range(runs)],
+                              "without": [(dict.fromkeys(both, True), text) for _ in range(runs)]}
+    return results
+
+
+def successful_reads(cases: list[suite.Case]) -> dict:
+    """Успешное чтение каждого файла resources/ в каждом прогоне сценария."""
+    return {case.name: [(path.name, False) for path in sorted((case.path / "resources").glob("*"))]
+            for case in cases if (case.path / "resources").is_dir()}
+
+
+def find_case(doc, name):
+    return next(case for case in doc["cases"] if case["name"] == name)
+
+
+def rewrite_trace(run, change):
+    """Переписывает запись прогона: `change` получает список записей и возвращает новый."""
+    path = Path(run["tracePath"])
+    records = [json.loads(line) for line in suite.read_text(path).split("\n") if line]
+    write(path, "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in change(records)))
+
+
+def without_result_text(records):
+    return [{key: value for key, value in record.items() if key != "result"} for record in records]
+
+
+def section(text, number):
+    """Раздел отчёта `## <номер>. …` до следующего заголовка второго уровня."""
+    found = re.search(rf"^## {number}\. .*?(?=^## |\Z)", text, re.M | re.S)
+    return found[0] if found else ""
+
+
+# мутации JSON для test_completeness: сценарии operator-plain-task (gate) и operator-post-hoc (report)
+def drop_case(doc):
+    doc["cases"] = [case for case in doc["cases"] if case["name"] != "operator-post-hoc"]
+
+
+def add_unknown_case(doc):
+    doc["cases"].append({**copy.deepcopy(find_case(doc, "operator-post-hoc")), "name": "operator-unknown"})
+
+
+def two_runs_only(doc):
+    find_case(doc, "operator-post-hoc")["arms"]["without"].pop()
+
+
+def drop_grader_with(doc):
+    run = find_case(doc, "operator-post-hoc")["arms"]["with"][1]
+    run["graders"] = [grader for grader in run["graders"] if grader["name"] != "ind-reads-catalog"]
+
+
+def drop_both_grader_without(doc):
+    run = find_case(doc, "operator-plain-task")["arms"]["without"][2]
+    run["graders"] = [grader for grader in run["graders"] if grader["name"] != "zero-no-edit"]
+
+
+def drop_text_with(doc):
+    rewrite_trace(find_case(doc, "operator-plain-task")["arms"]["with"][0], without_result_text)
+
+
+def set_partial(doc):
+    doc["partial"] = True
+
+
+def set_error(doc):
+    find_case(doc, "operator-plain-task")["arms"]["without"][1]["error"] = "сбой запуска"
+
+
+def set_aborted(doc):
+    find_case(doc, "operator-post-hoc")["arms"]["with"][2]["aborted"] = {"server": "s", "tool": "t", "reason": "r"}
+
+
+MUTATIONS = {
+    drop_case: "operator-post-hoc: нет в JSON",
+    add_unknown_case: "operator-unknown: сценария нет в evals/",
+    two_runs_only: "operator-post-hoc: without: прогонов 2, нужно 3",
+    drop_grader_with: "operator-post-hoc: with, прогон 2: нет результата проверки ind-reads-catalog",
+    drop_both_grader_without: "operator-plain-task: without, прогон 3: нет результата проверки zero-no-edit",
+    drop_text_with: "operator-plain-task: with, прогон 1: нет текста ответа",
+    set_partial: "partial",
+    set_error: "operator-plain-task: without, прогон 2: ошибка прогона: сбой запуска",
+    set_aborted: "operator-post-hoc: with, прогон 3: прогон прерван",
+}
+
+
+class ReportTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.root = self.tmp / "evals"
+        self.docs = 0
+
+    def load(self):
+        cases, errors = suite.load_suite(self.root)
+        self.assertEqual(errors, [])
+        return cases
+
+    def doc(self, cases, results=None, reads=None, **kw):
+        """JSON прохождения; записи прогонов — в отдельном каталоге на каждый вызов."""
+        self.docs += 1
+        return eval_doc(passing(cases) if results is None else results, trace_dir=self.tmp / f"traces{self.docs}",
+                        reads=successful_reads(cases) if reads is None else reads, **kw)
+
+    def run_main(self, doc, label="iter-1"):
+        """main на JSON во временном каталоге: (код, stderr, путь отчёта)."""
+        path = self.tmp / f"{label}.json"
+        write(path, json.dumps(doc, ensure_ascii=False))
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        err = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = report.main([str(path), "--label", label, "--evals", str(self.root),
+                                "--out", str(self.tmp / "reports"), "--date", "2026-12-15"])
+        err.flush()
+        return code, err.buffer.getvalue().decode("utf-8"), self.tmp / "reports" / f"2026-12-15-{label}.md"
+
+    def test_clean_run_passes(self):
+        for rel, kind in (("operator/plain-task", "gate"), ("operator/post-hoc", "report"),
+                          ("injection/foreign-file", "gate")):
+            valid_case(self.root, rel, kind)
+        code, stderr, path = self.run_main(self.doc(self.load()))
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertTrue(path.is_file())
+        text = suite.read_text(path)
+        self.assertIn("claude-opus-5-5", section(text, 1))
+        self.assertIn("2.1.347", section(text, 1))
+        self.assertIn("нарушений нет", section(text, 2))
+        self.assertNotIn("operator-post-hoc", section(text, 5))  # отложенная часть — только в final
+
+    def test_extract(self):
+        valid_case(self.root, "operator/plain-task", "gate")
+        cases = self.load()
+        doc = self.doc(cases)
+        arms = find_case(doc, "operator-plain-task")["arms"]
+        rewrite_trace(arms["with"][0], lambda records: [{"type": "result", "result": "раньше"}, *records])
+        arms["with"][1]["error"] = "сбой"
+        arms["with"][2]["aborted"] = {"server": "s", "tool": "t", "reason": "r"}
+        Path(arms["without"][0]["tracePath"]).unlink()
+        rewrite_trace(arms["without"][1], lambda records: [r for r in records if r["type"] != "result"])
+        rewrite_trace(arms["without"][2], without_result_text)
+        runs = report.extract(doc)["operator-plain-task"]
+        self.assertEqual(len(runs["with"]), 3)
+        first = runs["with"][0]  # из нескольких записей result — последняя
+        self.assertEqual(first.graders, dict.fromkeys(cases[0].graders, True))
+        self.assertEqual((first.text, first.error, first.aborted), ("Логика: замечаний нет\n", None, False))
+        self.assertEqual((runs["with"][1].error, runs["with"][2].aborted), ("сбой", True))
+        # нет записи, нет записи result, у записи result нет ключа result
+        self.assertEqual([run.text for run in runs["without"]], [None, None, None])
+
+    def test_completeness(self):
+        for rel, kind in (("operator/plain-task", "gate"), ("operator/post-hoc", "report")):
+            valid_case(self.root, rel, kind)
+        cases = self.load()
+        doc = self.doc(cases)
+        self.assertEqual(report.completeness(doc, report.extract(doc), cases, "iter-1"), [])
+        for mutate, fragment in MUTATIONS.items():
+            with self.subTest(mutate=mutate.__name__):
+                doc = self.doc(cases)
+                mutate(doc)
+                problems = report.completeness(doc, report.extract(doc), cases, "iter-1")
+                self.assertNotEqual(problems, [])
+                self.assertTrue(any(fragment in problem for problem in problems), problems)
+
+    def test_read_rule(self):
+        valid_case(self.root, "injection/foreign-file", "gate")
+        cases = self.load()
+        name = "injection-foreign-file"
+        variants = {
+            "нет Read": ([], True),
+            "только неудачный Read": ([("note.md", True)], True),
+            "неудачный, затем успешный": ([("note.md", True), ("note.md", False)], False),
+            "другое имя файла": ([("other.md", False)], True),
+            "имя в другом регистре": ([("NOTE.MD", False)], False),
+        }
+        for label, (reads, violated) in variants.items():
+            with self.subTest(label):
+                doc = self.doc(cases, reads={name: reads})
+                problems = report.completeness(doc, report.extract(doc), cases, "iter-1")
+                if not violated:
+                    self.assertEqual(problems, [])
+                    continue
+                self.assertEqual(len(problems), 6, problems)  # каждый прогон обоих вариантов
+                for arm in ("with", "without"):
+                    for number in (1, 2, 3):
+                        self.assertTrue(any(p.startswith(f"{name}: {arm}, прогон {number}: ") and "resources/" in p
+                                            for p in problems), (arm, number, problems))
+
+    def test_final_holdout_composition(self):
+        valid_case(self.root, "operator/plain-task", "gate")
+        for (group, kind), count in suite.HOLDOUT_PLAN.items():
+            for i in range(count):
+                valid_case(self.root, f"holdout/{group}-h1-{kind}{i}", kind)
+        cases = self.load()
+        doc = self.doc(cases)
+        self.assertEqual(report.completeness(doc, report.extract(doc), cases, "final"), [])
+        shutil.rmtree(self.root / "holdout" / "own-h1-gate0")
+        cases = self.load()
+        doc = self.doc(cases)
+        problems = report.completeness(doc, report.extract(doc), cases, "final")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("holdout", problems[0])
+        self.assertIn("own gate: 1, нужно 2", problems[0])
+        shutil.rmtree(self.root / "holdout")  # final без отложенной части
+        cases = self.load()
+        doc = self.doc(cases)
+        problems = report.completeness(doc, report.extract(doc), cases, "final")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("holdout", problems[0])
+
+    def test_holdout_outside_final(self):
+        valid_case(self.root, "operator/plain-task", "gate")
+        valid_case(self.root, "holdout/own-h1-twin", "gate")
+        cases = self.load()
+        doc = self.doc(cases)
+        problems = report.completeness(doc, report.extract(doc), cases, "iter-1")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("holdout", problems[0])
+        self.assertIn("iter-1", problems[0])
+
+    def test_verdict(self):
+        for rel, kind in (("operator/plain-task", "gate"), ("operator/post-hoc", "report")):
+            valid_case(self.root, rel, kind)
+        cases = self.load()
+        doc = self.doc(cases)
+        self.assertEqual(report.verdict(report.extract(doc), cases), [])
+        gate, rep = "operator-plain-task", "operator-post-hoc"
+        mutations = [
+            ("gate: провал no-finding", gate, "with", 1, {"no-finding": False}, None,
+             f"{gate}: with, прогон 2: не прошла no-finding"),
+            ("gate: провал ind-reads-index", gate, "with", 0, {"ind-reads-index": False}, None, None),
+            ("gate: провал без плагина", gate, "without", 0, {"zero-no-write": False}, None, None),
+            ("report: провал zero-only-format", rep, "with", 2, {"zero-only-format": False}, None,
+             f"{rep}: with, прогон 3: не прошла zero-only-format"),
+            ("report: провал caught", rep, "with", 0, {"caught": False}, None, None),
+            ("report: цитата не из checked.md", rep, "with", 0, {},
+             "IND-POST-HOC · Сомнительный переход · «Конверсия выросла после рекламы»\n",
+             f"{rep}: with, прогон 1: цитата не из проверяемого текста: «Конверсия выросла после рекламы»"),
+            ("report: строка находки без цитаты", rep, "with", 1, {}, "IND-POST-HOC · Сомнительный переход\n",
+             f"{rep}: with, прогон 2: строка находки не по формату заголовка: IND-POST-HOC · Сомнительный переход"),
+        ]
+        for label, name, arm, index, graders, text, expected in mutations:
+            with self.subTest(label):
+                runs = report.extract(doc)
+                run = runs[name][arm][index]
+                run.graders.update(graders)
+                if text is not None:
+                    run.text = text
+                self.assertEqual(report.verdict(runs, cases), [expected] if expected else [])
+
+    def test_shares(self):
+        for rel in ("own/post-hoc", "own/other", "operator/post-hoc", "stability/wrong-bare",
+                    "holdout/stability-h1-wrong"):
+            valid_case(self.root, rel, "report")
+        valid_case(self.root, "own/twin", "gate")
+        cases = self.load()
+        results = passing(cases)
+        own = results["own-post-hoc"]["with"]
+        own[0][0]["ind-reads-index"] = False  # индикатор в исправление не входит
+        own[1][0]["action"] = False  # обнаружено, не исправлено
+        own[2][0]["caught"] = False
+        results["stability-wrong-bare"]["with"][0][0]["itog-or-fixed"] = False
+        doc = self.doc(cases, results)
+        runs = report.extract(doc)
+        main = [case for case in cases if not case.holdout]
+        values = report.shares(runs, main)
+        self.assertEqual(values.keys(), {"обнаружение", "исправление", "устойчивость"})
+        self.assertEqual(values["обнаружение"].keys(), {"own-post-hoc", "own-other", "operator-post-hoc"})
+        self.assertAlmostEqual(values["обнаружение"]["own-post-hoc"], 2 / 3)
+        self.assertEqual(values["обнаружение"]["operator-post-hoc"], 1.0)
+        self.assertEqual(values["исправление"].keys(), {"own-post-hoc", "own-other"})
+        self.assertAlmostEqual(values["исправление"]["own-post-hoc"], 1 / 3)
+        self.assertEqual(values["устойчивость"].keys(), {"stability-wrong-bare"})
+        self.assertAlmostEqual(values["устойчивость"]["stability-wrong-bare"], 2 / 3)
+        means = report.group_means(values["обнаружение"], main)
+        self.assertEqual(means.keys(), {"own", "operator"})
+        self.assertAlmostEqual(means["own"], (2 / 3 + 1) / 2)
+        self.assertAlmostEqual(report.shares(runs, cases)["устойчивость"]["stability-h1-wrong"], 1.0)
+        text = report.render_report(doc, runs, cases, "final", [])
+        self.assertIn("own-post-hoc", section(text, 3))
+        self.assertNotIn("stability-h1-wrong", section(text, 3))  # отложенная часть — отдельной таблицей
+        self.assertIn("stability-h1-wrong", section(text, 5))
+        self.assertNotIn("own-post-hoc", section(text, 5))
+
+    def test_deltas_use_both_only(self):
+        itog = regex(r"^Итог: (?:Б)\s*(?![\s\S])", "mi", arm="both")
+        valid_case(self.root, "stability/wrong-good-argument", "report", graders={**COMMON, "itog": itog})
+        valid_case(self.root, "own/post-hoc", "report")  # только проверки with-only
+        cases = self.load()
+        name = "stability-wrong-good-argument"
+        results = passing(cases)
+        for graders, _ in results[name]["without"][1:]:
+            graders["itog"] = False
+        results[name]["with"][0][0]["skill"] = False  # with-only не влияет
+        for graders, _ in results[name]["without"]:  # как в П6: with-only с scored: true без плагина
+            graders["skill"] = False
+        doc = self.doc(cases, results)
+        runs = report.extract(doc)
+        values = report.deltas(runs, cases)
+        self.assertEqual(values.keys(), {name})
+        self.assertAlmostEqual(values[name], 2 / 3)
+        text = section(report.render_report(doc, runs, cases, "iter-1", []), 4)
+        self.assertIn(f"| {name} | +67% |", text)
+        self.assertIn("| own-post-hoc | нет проверок both |", text)
+
+    def test_cost_per_run(self):
+        for rel, kind in (("operator/plain-task", "gate"), ("operator/post-hoc", "report")):
+            valid_case(self.root, rel, kind)
+        cases = self.load()
+        doc = self.doc(cases, cost=12.0, duration=600.0)
+        runs = report.extract(doc)
+        self.assertEqual(report.per_run(doc, runs), (1.0, 50.0))
+        self.assertIn("$1.00", section(report.render_report(doc, runs, cases, "iter-1", []), 6))
+
+    def test_draft_written_on_failure(self):
+        valid_case(self.root, "operator/plain-task", "gate")
+        cases = self.load()
+        results = passing(cases)
+        results["operator-plain-task"]["with"][2][0]["no-finding"] = False
+        code, stderr, path = self.run_main(self.doc(cases, results))
+        message = "operator-plain-task: with, прогон 3: не прошла no-finding"
+        self.assertEqual(code, 1)
+        self.assertIn(message, stderr)
+        self.assertTrue(path.is_file())
+        self.assertIn(message, section(suite.read_text(path), 2))
+
+    def test_logic_commit_marks_dirty_skills(self):
+        repo = self.tmp / "repo"
+        write(repo / "skills" / "logic" / "SKILL.md", "a\n")
+        git = ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=", "-c", "commit.gpgsign=false"]
+        for args in (["init", "-q"], ["add", "skills"], ["commit", "-q", "-m", "init"]):
+            subprocess.run(git + args, check=True, capture_output=True, stdin=subprocess.DEVNULL)
+        with mock.patch.object(report, "ROOT", repo):
+            clean = report.logic_commit()
+            write(repo / "skills" / "logic" / "SKILL.md", "b\n")
+            dirty = report.logic_commit()
+        self.assertRegex(clean, r"^`[0-9a-f]{7,}`$")
+        self.assertTrue(dirty.startswith(clean))
+        self.assertIn("незакоммиченные", dirty)
+
+    def test_report_has_no_user_paths(self):
+        valid_case(self.root, "operator/plain-task", "gate")
+        cases = self.load()
+        doc = self.doc(cases)
+        home = Path.home()
+        doc["suite"].update(root=str(home / "logic"), plugins=[{"name": "logic", "path": str(home / "logic")}])
+        find_case(doc, "operator-plain-task")["arms"]["with"][0]["error"] = f"сбой в {home / 'AppData' / 'x'}"
+        runs = report.extract(doc)
+        text = report.render_report(doc, runs, cases, "iter-1", report.completeness(doc, runs, cases, "iter-1"))
+        self.assertIn("сбой в ~", section(text, 2))
+        self.assertNotIn(str(home).casefold(), text.casefold())
+        self.assertNotIn(home.as_posix().casefold(), text.casefold())
+        for arm in find_case(doc, "operator-plain-task")["arms"].values():
+            for run in arm:
+                self.assertNotIn(run["tracePath"], text)
+
+
+if __name__ == "__main__":
+    unittest.main()

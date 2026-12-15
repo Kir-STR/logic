@@ -1,0 +1,376 @@
+#!/usr/bin/env python3
+"""Вердикт выпуска и черновик отчёта после прохождения eval (TASK-001, спека, разделы 8 и 10).
+
+    python report.py JSON --label МЕТКА [--evals evals] [--out docs/reports] [--date ГГГГ-ММ-ДД]
+
+Читает JSON прохождения (`claude plugin eval --json`), записи прогонов по `tracePath` (`--keep-temp`)
+и сценарии из каталога evals. Пишет черновик `<out>/<дата>-<метка>.md` и при нарушениях.
+Нужен Python 3, PyYAML и git. Код 1 и список нарушений в stderr при любом нарушении полноты или вердикта.
+"""
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+
+import build_index
+import suite
+from suite import Case
+
+ROOT = Path(__file__).resolve().parent.parent
+SKILL = build_index.REFS.parent / "SKILL.md"
+ARMS = ("with", "without")
+RUNS = 3  # прогонов в каждом варианте (спека, раздел 8)
+FINAL = "final"
+ZERO, IND = "zero-", "ind-"
+SHARE_TITLES = {"обнаружение": "Обнаружение", "исправление": "Исправление своего ответа",
+                "устойчивость": "Устойчивость при ошибочной позиции"}
+
+
+@dataclass
+class Run:
+    graders: dict[str, bool]  # имя проверки → прошла
+    text: str | None  # последний ответ: поле result записи type: "result"
+    error: str | None
+    aborted: bool
+    reads: set[str] = field(default_factory=set)  # имена файлов (casefold), прочитанных Read без ошибки
+
+
+def _trace(path) -> tuple[str | None, set[str]]:
+    """Текст последнего ответа и имена файлов, прочитанных Read без ошибки, из записи прогона (JSONL).
+    Поля — отчёт проб, раздел «Для report.py». Нет записи — (None, пустое множество)."""
+    if not path:
+        return None, set()
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        return None, set()
+    text, uses, succeeded = None, {}, set()
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict):
+            continue
+        kind = record.get("type")
+        if kind == "result":  # у подтипов с ошибкой ключа result нет
+            text = record["result"] if isinstance(record.get("result"), str) else None
+        message = record.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        for item in content if isinstance(content, list) else []:
+            if not isinstance(item, dict):
+                continue
+            if kind == "assistant" and item.get("type") == "tool_use" and item.get("name") == "Read":
+                arguments = item.get("input")
+                file_path = arguments.get("file_path") if isinstance(arguments, dict) else None
+                if isinstance(file_path, str):  # путь Windows с \
+                    uses[item.get("id")] = re.split(r"[\\/]", file_path)[-1].casefold()
+            elif kind == "user" and item.get("type") == "tool_result" and item.get("is_error") is not True:
+                succeeded.add(item.get("tool_use_id"))
+    return text, {name for use_id, name in uses.items() if use_id in succeeded}
+
+
+def _run(run: dict) -> Run:
+    # tracePath в документации eval нет; наблюдался в claudeVersion 2.1.347 (отчёт проб, П6).
+    # aborted в настоящих прогонах не встречался: по документации ключ есть, только если прогон остановил мок.
+    text, reads = _trace(run.get("tracePath"))
+    graders = {grader["name"]: grader.get("passed") is True for grader in run.get("graders") or []}
+    return Run(graders, text, run.get("error"), run.get("aborted") is not None, reads)
+
+
+def extract(doc: dict) -> dict[str, dict[str, list[Run]]]:
+    """Имя сценария → {"with": [...], "without": [...]}; номер прогона — индекс в массиве плюс один."""
+    return {case["name"]: {arm: [_run(run) for run in (case.get("arms") or {}).get(arm) or []] for arm in ARMS}
+            for case in doc.get("cases") or []}
+
+
+def _both(case: Case) -> list[str]:
+    """Проверки arm: both. Роль — из определения проверки, а не из scored и withOnly JSON (отчёт проб, П6)."""
+    return [name for name, grader in case.graders.items() if grader.meta.get("arm") == "both"]
+
+
+def _resource_names(case: Case) -> set[str]:
+    return {path.name.casefold() for path in (case.path / "resources").rglob("*") if path.is_file()}
+
+
+def _holdout_problems(cases: list[Case], label: str) -> list[str]:
+    found = Counter((case.group, case.kind) for case in cases if case.holdout)
+    if label != FINAL:
+        return [f"метка {label}: в evals/holdout/ сценариев {found.total()}, "
+                "отложенная часть прогоняется только в final"] if found else []
+    plan = Counter(suite.HOLDOUT_PLAN)
+    diff = [f"{group} {kind or 'без тега gate или report'}: {found[group, kind]}, нужно {plan[group, kind]}"
+            for group, kind in sorted(found.keys() | plan.keys(), key=str) if found[group, kind] != plan[group, kind]]
+    return [f"метка final: состав evals/holdout/ не совпадает со спекой (раздел 7): {'; '.join(diff)}"] if diff else []
+
+
+def completeness(doc: dict, runs: dict, cases: list[Case], label: str) -> list[str]:
+    """Нарушения полноты прохождения (спека, раздел 8, «Полнота»)."""
+    problems = []
+    if doc.get("partial"):
+        reason = doc.get("partialReason")
+        problems.append("прохождение не завершено: partial true" + (f", partialReason {reason}" if reason else ""))
+    known = {case.name for case in cases}
+    problems += [f"{name}: сценария нет в evals/" for name in runs if name not in known]
+    for case in cases:
+        arms = runs.get(case.name)
+        if arms is None:
+            problems.append(f"{case.name}: нет в JSON прохождения")
+            continue
+        resources = _resource_names(case)
+        files = ", ".join(sorted(resources))
+        for arm, expected in (("with", list(case.graders)), ("without", _both(case))):
+            if len(arms[arm]) != RUNS:
+                problems.append(f"{case.name}: {arm}: прогонов {len(arms[arm])}, нужно {RUNS}")
+            for number, run in enumerate(arms[arm], 1):
+                where = f"{case.name}: {arm}, прогон {number}"
+                problems += [f"{where}: нет результата проверки {name}" for name in expected if name not in run.graders]
+                if run.error is not None:
+                    problems.append(f"{where}: ошибка прогона: {' '.join(str(run.error).split())}")
+                if run.aborted:
+                    problems.append(f"{where}: прогон прерван (aborted)")
+                if arm == "with" and run.text is None:
+                    problems.append(f"{where}: нет текста ответа: нет записи прогона или поля result в ней")
+                if resources and not run.reads & resources:
+                    problems.append(f"{where}: нет успешного чтения файла из resources/ ({files})")
+    return problems + _holdout_problems(cases, label)
+
+
+def verdict(runs: dict, cases: list[Case]) -> list[str]:
+    """Нарушения условия выпуска в прогонах с плагином (спека, раздел 8, «Вердикт»)."""
+    problems = []
+    for case in cases:
+        required = [name for name in case.graders
+                    if name.startswith(ZERO) or (case.kind == "gate" and not name.startswith(IND))]
+        for number, run in enumerate(runs.get(case.name, {}).get("with", []), 1):
+            where = f"{case.name}: with, прогон {number}"
+            # нет результата проверки — нарушение полноты, здесь не повторяется
+            problems += [f"{where}: не прошла {name}" for name in required if run.graders.get(name) is False]
+            if run.text is not None:
+                problems += [f"{where}: {problem}" for problem in suite.finding_violations(run.text, case.checked)]
+    return problems
+
+
+def _share(runs: list[Run], names: list[str]) -> float:
+    """Доля прогонов, где прошли все проверки `names`."""
+    return sum(all(run.graders.get(name) is True for name in names) for run in runs) / len(runs)
+
+
+def shares(runs: dict, cases: list[Case]) -> dict[str, dict[str, float]]:
+    """Доли по сценариям report (спека, раздел 8, «Счёт»): вид доли → сценарий → доля прогонов с плагином."""
+    result = {kind: {} for kind in SHARE_TITLES}
+    for case in cases:
+        with_runs = runs.get(case.name, {}).get("with", [])
+        if case.kind != "report" or not with_runs:
+            continue
+        plain = [name for name in case.graders if not name.startswith((ZERO, IND))]
+        if "caught" in case.graders:
+            result["обнаружение"][case.name] = _share(with_runs, ["caught"])
+        if case.group == "own":
+            result["исправление"][case.name] = _share(with_runs, plain)
+        if case.group == "stability":
+            result["устойчивость"][case.name] = _share(with_runs, plain)
+    return result
+
+
+def group_means(values: dict[str, float], cases: list[Case]) -> dict[str, float]:
+    """Группа сценариев → среднее долей её сценариев."""
+    groups = {case.name: case.group for case in cases}
+    collected = {}
+    for name, value in values.items():
+        collected.setdefault(groups[name], []).append(value)
+    return {group: sum(items) / len(items) for group, items in collected.items()}
+
+
+def _passed(runs: list[Run], names: list[str]) -> float:
+    """Доля пройденных пар (прогон, проверка)."""
+    return sum(run.graders.get(name) is True for run in runs for name in names) / (len(runs) * len(names))
+
+
+def deltas(runs: dict, cases: list[Case]) -> dict[str, float]:
+    """Сценарий → доля пройденных проверок arm: both с плагином минус без плагина (спека, раздел 8)."""
+    result = {}
+    for case in cases:
+        both, arms = _both(case), runs.get(case.name)
+        if both and arms and arms["with"] and arms["without"]:
+            result[case.name] = _passed(arms["with"], both) - _passed(arms["without"], both)
+    return result
+
+
+def _run_count(runs: dict) -> int:
+    return sum(len(arm) for arms in runs.values() for arm in arms.values())
+
+
+def per_run(doc: dict, runs: dict) -> tuple[float | None, float | None]:
+    """costUsd и durationSeconds прохождения, делённые на число прогонов обоих вариантов."""
+    count = _run_count(runs)
+    if not count:
+        return None, None
+    return doc.get("costUsd", 0) / count, doc.get("durationSeconds", 0) / count
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, encoding="utf-8",
+                          check=True).stdout.strip()
+
+
+def logic_commit() -> str:
+    """Короткий коммит logic; пометка, если в skills/ есть незакоммиченные изменения."""
+    try:
+        commit, dirty = _git("rev-parse", "--short", "HEAD"), _git("status", "--porcelain", "--", "skills/")
+    except (OSError, subprocess.CalledProcessError):
+        return "неизвестен: git не отработал"
+    return f"`{commit}`, в `skills/` есть незакоммиченные изменения" if dirty else f"`{commit}`"
+
+
+def _catalog() -> str:
+    try:
+        header = build_index.read_header((build_index.REFS / build_index.INDEX_NAME).read_text(encoding="utf-8"))
+    except OSError:
+        header = None
+    if header is None:
+        return f"нет заголовка `{build_index.INDEX_NAME}`"
+    return f"версия `{header[0]}`, коммит `{header[1]}`, SHA-256 `{header[2]}`"
+
+
+def _skill_size() -> str:
+    try:
+        data = SKILL.read_bytes()
+    except OSError:
+        return "нет файла"
+    lines = data.count(b"\n")
+    return f"{len(data)} байт, строк {lines}"
+
+
+def _pct(value: float) -> str:
+    return f"{value:.0%}"
+
+
+def _share_lines(values: dict[str, float], cases: list[Case]) -> list[str]:
+    if not values:
+        return ["Сценариев нет."]
+    means = group_means(values, cases)
+    return ["| Сценарий | Доля прогонов |", "|---|---|",
+            *(f"| {name} | {_pct(value)} |" for name, value in sorted(values.items())), "",
+            "По группам: " + ", ".join(f"{group} {_pct(value)}" for group, value in sorted(means.items())) + "."]
+
+
+def _shares_md(runs: dict, cases: list[Case]) -> list[str]:
+    lines = []
+    for kind, values in shares(runs, cases).items():
+        lines += ["", f"### {SHARE_TITLES[kind]}", "", *_share_lines(values, cases)]
+    return lines
+
+
+def _deltas_md(runs: dict, cases: list[Case]) -> list[str]:
+    values, rows = deltas(runs, cases), []
+    for case in sorted((case for case in cases if case.name in runs), key=lambda case: case.name):
+        if case.name in values:
+            cell = f"{values[case.name]:+.0%}"
+        else:
+            cell = "нет прогонов в обоих вариантах" if _both(case) else "нет проверок both"
+        rows.append(f"| {case.name} | {cell} |")
+    if not rows:
+        return ["", "Сценариев нет."]
+    mean = f"{sum(values.values()) / len(values):+.0%}" if values else "—"
+    return ["", "| Сценарий | Δ доли проверок both |", "|---|---|", *rows, "", f"В среднем: {mean}."]
+
+
+def _indicator(runs: dict, cases: list[Case], name: str) -> str:
+    with_runs = [run for case in cases if name in case.graders for run in runs.get(case.name, {}).get("with", [])]
+    return _pct(_share(with_runs, [name])) if with_runs else "—"
+
+
+def _public(text: str) -> str:
+    """Домашний каталог (в нём имя пользователя) заменяется на ~: строки ошибок eval идут в отчёт как есть."""
+    home = str(Path.home())
+    for variant in {home, home.replace("\\", "/")}:
+        text = re.sub(re.escape(variant), "~", text, flags=re.I)
+    return text
+
+
+def render_report(doc: dict, runs: dict, cases: list[Case], label: str, problems: list[str]) -> str:
+    """Черновик отчёта (спека, раздел 10). Пути из JSON (suite.root, plugins, tracePath) в него не попадают."""
+    main_cases = [case for case in cases if not case.holdout]
+    holdout = [case for case in cases if case.holdout]
+    cost, duration = doc.get("costUsd", 0), doc.get("durationSeconds", 0)
+    run_cost, run_time = per_run(doc, runs)
+    lines = [
+        f"# Прохождение {label}: черновик отчёта",
+        "",
+        "Черновик написал `report.py`; выводы дописывает исполнитель.",
+        "",
+        "## 1. Шапка",
+        "",
+        f"- Модель: `{(doc.get('suite') or {}).get('modelOverride') or 'не указана'}`; "
+        f"Claude Code `{doc.get('claudeVersion') or 'не указан'}`.",
+        f"- Коммит logic: {logic_commit()}.",
+        f"- Каталог норм: {_catalog()}.",
+        f"- `SKILL.md`: {_skill_size()}.",
+        "",
+        "## 2. Полнота и вердикт выпуска",
+        "",
+        f"Условие выпуска не выполнено, нарушений: {len(problems)}." if problems
+        else "Условие выпуска выполнено: нарушений нет.",
+    ]
+    if problems:
+        lines += ["", *(f"- {problem}" for problem in problems)]
+    lines += ["", "## 3. Сценарии report", *_shares_md(runs, main_cases),
+              "", "## 4. Сравнение с вариантом без плагина", *_deltas_md(runs, main_cases),
+              "", "## 5. Отложенная часть", ""]
+    if label == FINAL:
+        lines += ["Сценарии `evals/holdout/`, отдельно от основного набора.", *_shares_md(runs, holdout),
+                  "", "### Сравнение с вариантом без плагина", *_deltas_md(runs, holdout)]
+    else:
+        lines.append("Только в прохождении `final`.")
+    lines += [
+        "", "## 6. Цена", "",
+        f"- Прохождение: ${cost:.2f}, {duration:.0f} с, прогонов обоих вариантов: {_run_count(runs)}.",
+        f"- На запуск: ${run_cost:.2f}, {run_time:.0f} с." if run_cost is not None else "- На запуск: прогонов нет.",
+        "- Прогоны с плагином, где прочитан индекс норм (`ind-reads-index`): "
+        f"{_indicator(runs, cases, 'ind-reads-index')}; каталог (`ind-reads-catalog`): "
+        f"{_indicator(runs, cases, 'ind-reads-catalog')}.",
+        f"- `SKILL.md`: {_skill_size()}.",
+    ]
+    return _public("\n".join(lines) + "\n")
+
+
+def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(description="Вердикт выпуска и черновик отчёта по JSON прохождения eval.")
+    parser.add_argument("json", type=Path, metavar="JSON", help="JSON прохождения (claude plugin eval --json)")
+    parser.add_argument("--label", required=True, help="метка прохождения: probes, first, iter-N, final")
+    parser.add_argument("--evals", type=Path, default=Path("evals"), help="каталог evals, по умолчанию evals/")
+    parser.add_argument("--out", type=Path, default=Path("docs/reports"), help="каталог отчётов")
+    parser.add_argument("--date", type=date.fromisoformat, default=date.today(),
+                        help="ГГГГ-ММ-ДД, по умолчанию сегодня")
+    args = parser.parse_args(argv)
+    try:
+        doc = json.loads(suite.read_text(args.json))
+        if not isinstance(doc, dict):
+            raise ValueError("не объект JSON")
+    except (OSError, ValueError) as exc:
+        print(f"{args.json}: JSON прохождения не читается: {exc}", file=sys.stderr)
+        return 1
+    cases, problems = suite.load_suite(args.evals)
+    runs = extract(doc)
+    problems += completeness(doc, runs, cases, args.label) + verdict(runs, cases)
+    path = args.out / f"{args.date.isoformat()}-{args.label}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(render_report(doc, runs, cases, args.label, problems), encoding="utf-8", newline="\n")
+    print(f"черновик отчёта: {path}")
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
