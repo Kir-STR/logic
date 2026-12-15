@@ -348,6 +348,24 @@ def _checked_problems(case: Case) -> list[str]:
     return problems
 
 
+def _resource_problems(case: Case) -> list[str]:
+    """resources/ попадает в рабочий каталог прогона только через scaffold_script (спека, раздел 5; проба П5)."""
+    if not (case.path / "resources").is_dir():
+        return []
+    context = case.case_yaml.get("context")
+    context = context if isinstance(context, dict) else {}
+    problems = []
+    script = context.get("scaffold_script")
+    if not _text(script):
+        problems.append("есть resources/, а в case.yaml нет context.scaffold_script (спека, раздел 5)")
+    elif set("/\\") & set(script) or not (case.path / script).is_file():
+        problems.append(f"case.yaml: context.scaffold_script {script!r}: нет такого файла в каталоге сценария")
+    if "add_dirs" in context:
+        problems.append("case.yaml: context.add_dirs: каталог модель не находит (проба П5), "
+                        "файлы resources/ копирует scaffold_script")
+    return problems
+
+
 def _history_problems(case: Case, template: dict[str, dict] | None) -> list[str]:
     """dialog.md и history.jsonl (спека, раздел 6).
     Без шаблона history.jsonl не сверяется: нарушение о шаблоне даёт check_suite."""
@@ -382,9 +400,9 @@ def _history_problems(case: Case, template: dict[str, dict] | None) -> list[str]
 
 
 def check_case(case: Case, template: dict[str, dict] | None) -> list[str]:
-    """Нарушения сценария (спека, раздел 8, п. 1–5). `template` — шаблон истории из load_template или None."""
+    """Нарушения сценария (спека, раздел 8, п. 1–6). `template` — шаблон истории из load_template или None."""
     problems = (_field_problems(case) + _grader_problems(case) + _reference_problems(case)
-                + _checked_problems(case) + _history_problems(case, template))
+                + _checked_problems(case) + _resource_problems(case) + _history_problems(case, template))
     return [f"{_where(case)}: {p}" for p in problems]
 
 

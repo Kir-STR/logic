@@ -12,6 +12,16 @@ import suite
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "history-template.jsonl"
 
+# scaffold.sh сценария с resources/ — контракт спеки (раздел 5)
+SCAFFOLD = r'''#!/usr/bin/env bash
+# Копирует файлы resources/ сценария в рабочий каталог прогона (текущий каталог).
+set -eu
+script="${0//\\//}"
+src="$(dirname "$script")/resources"
+[ -d "$src" ] || { echo "scaffold: нет resources/ рядом со скриптом" >&2; exit 1; }
+cp -R "$src/." .
+'''
+
 
 def write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -38,7 +48,8 @@ def make_case(root: Path, rel: str, *, tags: list[str], graders: dict[str, dict]
     if resources:
         for file_name, text in resources.items():
             write(directory / "resources" / file_name, text)
-        context["add_dirs"] = ["resources"]
+        write(directory / "scaffold.sh", SCAFFOLD)
+        context["scaffold_script"] = "scaffold.sh"
 
     meta = {"tags": tags, "max_turns": 10, "allowed_tools": ["Read", "Glob", "Grep", "Skill"]}
     write(directory / "prompt.md", f"---\n{dump(meta)}---\n{prompt}\n")

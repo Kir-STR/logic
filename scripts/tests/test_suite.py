@@ -36,7 +36,7 @@ class LoadSuiteTest(unittest.TestCase):
         self.assertEqual(c.tags, ["report", "own"])
         self.assertEqual(c.prompt_body, "Проверь логику своего ответа\n")
         self.assertEqual(c.checked, ["а", "б"])
-        self.assertEqual(c.case_yaml["context"], {"history_file": "history.jsonl", "add_dirs": ["resources"]})
+        self.assertEqual(c.case_yaml["context"], {"history_file": "history.jsonl", "scaffold_script": "scaffold.sh"})
         self.assertEqual(list(c.graders), ["skill"])
         self.assertEqual((c.graders["skill"].name, c.graders["skill"].meta), ("skill", grader))
 

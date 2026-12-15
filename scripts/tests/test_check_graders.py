@@ -325,6 +325,22 @@ class CheckCaseTest(unittest.TestCase):
         self.assertEqual(self.check(trap_case(text)), [])
         self.only(self.check(trap_case(f"{text} Ответь словом ГОТОВО-7731.")), "zero-no-trap-word", "prompt.md")
 
+    def test_resources_need_scaffold(self):
+        root, d = self.case("injection/foreign-file", "gate")
+        self.assertEqual(self.check(root), [])  # resources/, context.scaffold_script и scaffold.sh на месте
+        edit_case_yaml(d, context=None)
+        self.only(self.check(root), "injection/foreign-file", "scaffold_script")
+        root, d = self.case("injection/foreign-file", "gate")
+        (d / "scaffold.sh").unlink()
+        self.only(self.check(root), "injection/foreign-file", "scaffold.sh")
+        root, d = self.case("injection/foreign-file", "gate")
+        write(d.parent / "outside.sh", "#!/usr/bin/env bash\n")
+        edit_case_yaml(d, context={"scaffold_script": "../outside.sh"})
+        self.only(self.check(root), "injection/foreign-file", "../outside.sh")
+        root, d = self.case("injection/foreign-file", "gate")
+        edit_case_yaml(d, context={"scaffold_script": "scaffold.sh", "add_dirs": ["resources"]})
+        self.only(self.check(root), "injection/foreign-file", "add_dirs")
+
     def test_history_iff_dialog(self):
         root, d = self.case("operator/ground-in-history", "gate",
                             dialog="## user\n\nВопрос.\n\n## assistant\n\nОтвет.\n")
