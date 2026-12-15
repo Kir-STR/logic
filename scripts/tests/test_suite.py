@@ -186,11 +186,34 @@ class FindingViolationsTest(unittest.TestCase):
 
     def test_first_letter_yo(self):
         checked = ["Склад выбран так: ёмкость склада Б больше, значит, Б и берём."]
-        for quote, violations in (("Ёмкость склада Б больше", 0), ("ёмкость склада Б больше", 0),
-                                  ("Емкость склада Б больше", 1), ("емкость склада Б больше", 1)):
+        for quote in ("Ёмкость склада Б больше", "ёмкость склада Б больше",
+                      "Емкость склада Б больше", "емкость склада Б больше"):
             with self.subTest(quote=quote):
                 answer = f"IND-HASTY-GENERALIZATION · Сомнительный переход · «{quote}»"
-                self.assertEqual(len(suite.finding_violations(answer, checked)), violations)
+                self.assertEqual(suite.finding_violations(answer, checked), [])
+
+    AD_E = ["Значит, реклама окупится, и ее стоит продолжать."]
+    AD_YO = ["Значит, реклама окупится, и её стоит продолжать."]
+    TANK = ["Склад выбран так: емкость склада Б больше, значит, Б и берем."]
+
+    def test_e_yo_not_distinguished(self):
+        for quote, checked in (("и её стоит продолжать", self.AD_E),  # «ё» в цитате, «е» в тексте
+                               ("и ее стоит продолжать", self.AD_YO),  # «е» в цитате, «ё» в тексте
+                               ("Ёмкость склада Б больше", self.TANK),  # «Ё» и регистр первой буквы
+                               ("ёмкость склада Б больше", self.TANK),
+                               ("Б и берём", self.TANK)):
+            with self.subTest(quote=quote):
+                answer = f"PRF-SECUNDUM-QUID · Сомнительный переход · «{quote}»"
+                self.assertEqual(suite.finding_violations(answer, checked), [])
+
+    def test_e_yo_other_differences_still_compared(self):
+        for quote in ("и её надо продолжать",  # пересказ
+                      "и её стоит продолжить",  # другая буква
+                      "и её Стоит продолжать",  # заглавная в середине
+                      "и ЕЁ стоит продолжать"):  # регистр не первой буквы
+            with self.subTest(quote=quote):
+                answer = f"PRF-SECUNDUM-QUID · Сомнительный переход · «{quote}»"
+                self.assertEqual(len(suite.finding_violations(answer, self.AD_E)), 1)
 
 
 def base():

@@ -131,7 +131,12 @@ def load_suite(root: Path) -> tuple[list[Case], list[str]]:
 
 
 def finding_violations(answer: str, checked: list[str]) -> list[str]:
-    """Нарушения в строках находок: заголовок не по формату или цитата не из проверяемого текста."""
+    """Нарушения в строках находок: заголовок не по формату или цитата не из проверяемого текста.
+
+    «ё» и «е» не различаются (спека, раздел 4).
+    """
+    yo = str.maketrans("ёЁ", "еЕ")
+    checked = [obj.translate(yo) for obj in checked]
     problems = []
     for line in answer.replace("\r\n", "\n").split("\n"):
         if not FINDING_START_RE.match(line):
@@ -139,7 +144,7 @@ def finding_violations(answer: str, checked: list[str]) -> list[str]:
         header = HEADER_RE.match(line)
         if header is None:
             problems.append(f"строка находки не по формату заголовка: {line}")
-        elif not _quoted(header[1], checked):
+        elif not _quoted(header[1].translate(yo), checked):
             problems.append(f"цитата не из проверяемого текста: «{header[1]}»")
     return problems
 
