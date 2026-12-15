@@ -432,7 +432,7 @@ Get-ChildItem evals -Exclude results | Copy-Item -Recurse -Destination (Join-Pat
 New-Item -ItemType Directory -Force evals/results | Out-Null
 $json = Join-Path $PWD "evals\results\$label.json"
 claude plugin eval $copy --trust-plugin --ablation with-without --threshold 0 --model claude-opus-5-5 `
-  --allow-tools Write Edit -j 4 --no-publish --scaffold --keep-temp --json $json
+  --allow-tools Write Edit -j 2 --no-publish --scaffold --keep-temp --json $json
 python scripts/report.py "evals/results/$label.json" --label $label   # код 0 — условие выпуска выполнено
 ```
 
@@ -440,6 +440,7 @@ python scripts/report.py "evals/results/$label.json" --label $label   # код 0
 - **`--threshold 0`:** код возврата eval вердиктом не служит (раздел 1). Сбой прогонов он тоже не показывает: в пробе eval вернул 0, хотя все 36 прогонов завершились ошибкой и ни один не начался (отчёт `probes`). Провал запуска ловит полнота в `report.py`: у прогона `error` не `null` (раздел 8).
 - **`--scaffold`:** файл из `resources/` сценария попадает в рабочий каталог прогона через `scaffold_script` (раздел 5). Каталог из `context.add_dirs` модель не находит (проба П5).
 - **`--keep-temp`:** сохраняет временный каталог каждого прогона, а в нём запись прогона `out/trace.jsonl`, путь к ней — `tracePath` в JSON. Из неё `report.py` берёт текст последнего ответа (проба П6). Каталоги `claude-eval-*` остаются во временном каталоге системы.
+- **`-j 2`:** при `-j 4` Claude Code дважды останавливал фоновое прохождение из-за нехватки памяти на машине с 16 ГБ (`first` и `iter-2`, отчёт Task 13). `-j 2` вдвое уменьшает число одновременных процессов `claude`. Результаты от этого не меняются; прохождение длится примерно вдвое дольше.
 - **Bash и PowerShell не выдаются.** В нативной Windows у eval нет песочницы, и он отказывает каждому прогону, если выдан shell (раздел 12, п. 3).
 - **Результаты** — в `evals/results/` репозитория, вне git. Метка в имени файла не даёт прочитать результат прошлой итерации. HTML-отчёт и `aggregate-result.json` eval пишет в копию: `<копия>\evals\results\<время>\`.
 
