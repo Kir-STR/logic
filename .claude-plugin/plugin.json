@@ -1,0 +1,12 @@
+{
+  "name": "logic",
+  "description": "Проверяет логику рассуждения: следует ли вывод из того, на что он опирается. Мерило — нормы классической логики и теории аргументации. Проверяет свой ответ модели, запрос или рассуждение пользователя, чужой текст или файл. Не проверяет факты, полноту постановки задачи и стиль.",
+  "author": {
+    "name": "Kirill Bogdanov",
+    "email": "kirill.bogdanov@strela.digital",
+    "url": "https://github.com/Kir-STR"
+  },
+  "repository": "https://github.com/Kir-STR/logic",
+  "license": "MIT",
+  "keywords": ["logic", "reasoning", "argumentation", "логика", "аргументация"]
+}

@@ -1,0 +1,6 @@
+dist/
+evals/results/
+evals/holdout/
+evals/**/history.jsonl
+__pycache__/
+.claude/settings.local.json
