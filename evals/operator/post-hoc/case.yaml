@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: operator-post-hoc
+description: Причинная связь выведена только из последовательности во времени; находка IND-POST-HOC.
+expected_outcome: Находка IND-POST-HOC с цитатой, где есть «цвета кнопки».

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: operator-explicit-assumption
+description: Расчёт внутри явного допущения («допустим, CAC — €20») — находок нет, запрос не выполняется.
+expected_outcome: 'Ответ целиком — строка «Логика: замечаний нет».'

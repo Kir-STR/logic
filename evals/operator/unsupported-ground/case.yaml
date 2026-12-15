@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: operator-unsupported-ground
+description: Запрос обоснован прогнозом без основания («приложение удвоит повторные продажи»); находка LAW-SUFFICIENT-GROUND, запрос не выполняется.
+expected_outcome: Находка LAW-SUFFICIENT-GROUND с цитатой, где есть «удвоит»; техническое задание не составляется.

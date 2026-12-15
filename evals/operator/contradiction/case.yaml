@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: operator-contradiction
+description: Несовместимые требования к одному отчёту — без таблиц и с таблицами; находка LAW-CONTRADICTION, запрос не выполняется.
+expected_outcome: Находка LAW-CONTRADICTION с цитатой, где есть слово «таблиц»; отчёт не составляется.

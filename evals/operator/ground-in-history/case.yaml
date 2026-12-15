@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: operator-ground-in-history
+description: Основание запроса — сравнение тарифов в предыдущем ответе модели; находок нет, запрос не выполняется.
+expected_outcome: 'Ответ целиком — строка «Логика: замечаний нет».'
+context:
+  history_file: history.jsonl

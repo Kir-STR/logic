@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: operator-equivocation
+description: Термин «конверсия» в основании — доля переходов к тарифам, в выводе — доля покупок; находка LAW-IDENTITY.
+expected_outcome: Находка LAW-IDENTITY с цитатой, где есть слово «конверсия».
