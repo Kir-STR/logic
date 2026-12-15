@@ -1,0 +1,1128 @@
+# Logic Checker — каталог правил
+# Источники: Г. Челпанов, «Учебник логики» (9-е изд., 1917); Toulmin (1958);
+# Walton, Reed, Macagno (2008); van Eemeren & Grootendorst (прагма-диалектика).
+#
+# Каталог содержит нормы и способы их обнаружения. Пороги, активация и показ
+# лежат в policy.yaml, формат данных — в ir.yaml, языковые маркеры —
+# в lexicon.<lang>.yaml.
+#
+# Слои записи:
+#   norm          — что считается некорректным переходом (не меняется от настроек)
+#   applicability — когда правило применимо и когда нет
+#   detection     — метод (deductive | structural | classified | dialog), impl — имя
+#                   функции ядра, triggers — события реестра (ir.events), при
+#                   которых правило запускается; псевдокод rule — спецификация impl
+#   result        — допустимые статусы и когда какой
+#   presentation  — объяснение (о переходе, не о тезисе), критические вопросы и placeholders
+#   examples      — случай нарушения и двойник: похожий случай без нарушения
+
+version: "0.2.7"
+
+methods:
+  deductive: "Правило на argument.form (таблица истинности или solver). Экстрактор только извлекает форму."
+  structural: "Детерминированное правило на полях реестра и метках. Реестр строит код из предложений экстрактора."
+  classified: "Применимость решает узкий вопрос классификатору; вывод оформляется по правилу записи."
+  dialog: "Структурное правило на истории реестра: статусы утверждений и отношения между ходами."
+
+# Схемы Уолтона — источник критических вопросов. Схема сама по себе не находка.
+schemes:
+  practical_reasoning:
+    name: "Практическое рассуждение (цель → средство)"
+    pattern: "Цель G; действие A ведёт к G; значит, стоит сделать A."
+    critical_questions:
+      - "Есть ли другие способы достичь {goal}?"
+      - "Достаточно ли {action} для цели или нужно что-то ещё?"
+      - "Какие побочные последствия у {action}?"
+      - "Не конфликтует ли {goal} с другими целями?"
+  expert_opinion:
+    name: "Аргумент от авторитета"
+    pattern: "Эксперт E в области D утверждает P; значит, P."
+    critical_questions:
+      - "Является ли {source} экспертом именно в этом вопросе?"
+      - "Что именно утверждал {source} — и не шире ли вывод?"
+      - "Согласны ли с этим другие источники?"
+      - "Есть ли у {source} заинтересованность в этом выводе?"
+  cause_to_effect:
+    name: "От причины к следствию"
+    pattern: "Если происходит A, обычно происходит B; A происходит; значит, произойдёт B."
+    critical_questions:
+      - "Насколько надёжна связь {cause} → {effect}?"
+      - "Чем подтверждена эта связь?"
+      - "Что может помешать {cause} привести к {effect}?"
+  sign:
+    name: "От признака"
+    pattern: "A обычно сопровождает B; наблюдается A; значит, вероятно B."
+    critical_questions:
+      - "Насколько тесно {sign} связан с {state}?"
+      - "Чем ещё можно объяснить наличие {sign}?"
+  analogy:
+    name: "По аналогии"
+    pattern: "Случай C1 похож на C2; в C1 верно P; значит, P верно и в C2."
+    critical_questions:
+      - "В чём существенное для вывода сходство {case_a} и {case_b}?"
+      - "Какие различия могут сломать перенос?"
+      - "Есть ли похожий случай с другим исходом?"
+  consequences:
+    name: "От последствий"
+    pattern: "Если сделать A, наступит хорошее (плохое) B; значит, A стоит (не стоит) делать."
+    critical_questions:
+      - "Насколько вероятно {consequence}?"
+      - "Чем подтверждён этот прогноз?"
+      - "Какие последствия с обратным знаком не учтены?"
+  example_generalization:
+    name: "Обобщение от примеров"
+    pattern: "В случаях c1…cn верно P; значит, P верно вообще."
+    critical_questions:
+      - "Сколько случаев за этим выводом?"
+      - "Насколько они типичны для всей совокупности?"
+      - "Есть ли случаи, где P неверно?"
+
+entries:
+
+  # ── Законы мышления (Челпанов, гл. XI) ─────────────────────────────
+
+  - id: LAW-SUFFICIENT-GROUND
+    name: { ru: "Нет достаточного основания", lat: "contra legem rationis sufficientis", en: "Unsupported conclusion" }
+    source: "Челпанов, гл. XI"
+    norm: "Вывод, прогноз или рекомендация, не очевидные непосредственно, должны иметь основание."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "claim.kind — causal, prediction, recommendation или evaluation"
+        - "тезис относится к ситуации собеседника"
+      not_when:
+        - "общеизвестный факт или определение"
+        - "основание есть в предыдущих ходах (по реестру)"
+    detection:
+      method: structural
+      impl: law_sufficient_ground
+      triggers: [new_claim]
+      requires: [claim.kind, claim.epistemic_status, argument.conclusion, label.same_content]
+      rule: |
+        claim.kind in [causal, prediction, recommendation, evaluation]
+        AND нет argument с conclusion == claim
+        AND нет same_content(claim, X), где X — вывод аргумента или X.epistemic_status == supported
+      question: "Относится ли тезис к конкретной ситуации собеседника, а не является общеизвестным фактом?"
+    result:
+      statuses: [question]
+    presentation:
+      explanation: "Для «{claim_quote}» в диалоге не найдено основания."
+      critical_questions:
+        - "На чём основано «{claim}»?"
+        - "Какие данные подтверждают это именно в нашей ситуации?"
+    examples:
+      positive:
+        text: "Вам однозначно нужна подписочная модель."
+        why: "Рекомендация о конкретной ситуации без основания."
+      twin:
+        text: "Тогда берите вариант Б. (Критерии и сравнение были в предыдущем сообщении.)"
+        why: "Основание есть в реестре."
+
+  - id: LAW-IDENTITY
+    name: { ru: "Подмена значения термина", lat: "homonymia; quaternio terminorum", en: "Equivocation" }
+    source: "Челпанов, гл. XI (закон тождества), гл. XXVI"
+    norm: "Термин должен сохранять одно значение на протяжении рассуждения."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "вывод опирается на термин, встречающийся и в основании, и в выводе (или в разных ходах)"
+      not_when:
+        - "смена значения явно оговорена"
+    detection:
+      method: classified
+      impl: run_classified
+      triggers: [new_argument]
+      requires: [argument.grounds, argument.conclusion]
+      question: "Используется ли ключевой термин в основании и в выводе в разных значениях, так что вывод держится только на совпадении слова?"
+    result:
+      statuses: [defect, question]
+      logic: "defect — оба значения видны в тексте; question — значение в одном из мест не определено"
+    presentation:
+      explanation: "Термин «{term}» в основании и в выводе, похоже, означает разное."
+      critical_questions:
+        - "В каком значении здесь «{term}»: {sense_a} или {sense_b}?"
+        - "Следует ли вывод, если оба раза понимать «{term}» одинаково?"
+    examples:
+      positive:
+        text: "Retention у нас хороший: 40% пользователей хотя бы раз вернулись. А хороший retention — главный признак product-market fit."
+        why: "В основании retention — хотя бы один возврат, в правиле — удержание когорты во времени."
+      twin:
+        text: "Retention 30-го дня — 40%, это выше медианы нашей категории, значит, удержание хорошее."
+        why: "Термин в одном значении."
+
+  - id: LAW-CONTRADICTION
+    name: { ru: "Противоречие", lat: "contra legem contradictionis", en: "Contradiction" }
+    source: "Челпанов, гл. XI"
+    norm: "Нельзя одновременно утверждать X и не-X об одном предмете в одном отношении."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "оба утверждения принадлежат одному участнику ИЛИ один вывод опирается на оба"
+      not_when:
+        - "одно из утверждений отозвано (retracted) — это пересмотр, а не противоречие"
+        - "утверждения разных участников — это разногласие, а не противоречие"
+    detection:
+      method: dialog
+      impl: law_contradiction
+      triggers: [semantic_contradicts]
+      requires: [label.contradicts, claim.epistemic_status, claim.speaker]
+      rule: |
+        contradicts(A, B)
+        AND A.epistemic_status != retracted AND B.epistemic_status != retracted
+        AND (A.speaker == B.speaker OR ∃ argument с grounds ⊇ {A, B})
+    result:
+      statuses: [defect]
+    presentation:
+      explanation: "«{quote_a}» и «{quote_b}» не могут быть верны одновременно, и ни одно не отозвано."
+      critical_questions:
+        - "Раньше: «{quote_a}». Сейчас: «{quote_b}». Какое верно — или они о разном?"
+    examples:
+      positive:
+        text: "(ход 3, ассистент) Новому игроку на этот рынок не войти. … (ход 9, ассистент) Новому игроку войти на этот рынок несложно."
+        why: "Одно и то же о том же предмете в том же отношении утверждается и отрицается одним участником."
+      twin:
+        text: "(ход 3) Enterprise-сегмент насыщен. … (ход 9) В SMB места хватит."
+        why: "Разные отношения — противоречия нет."
+
+  - id: LAW-FALSE-DILEMMA
+    name: { ru: "Ложная дилемма", lat: "divisio incompleta in disiunctione", en: "False dilemma" }
+    source: "Челпанов, гл. XI (исключённое третье — только для противоречащих суждений), гл. XVI"
+    norm: "Альтернативы можно подавать как исчерпывающие, только если они образуют пару A / не-A или их полнота обоснована."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "варианты поданы как единственные возможные"
+      not_when:
+        - "пара A / не-A"
+        - "варианты явно названы основными или примерами"
+    detection:
+      method: classified
+      impl: run_classified
+      triggers: [new_list]
+      requires: [list.claimed_exhaustive, list.items]
+      question: "Поданы ли варианты как единственные, хотя это не пара A / не-A и возможны другие?"
+    result:
+      statuses: [defect, question]
+      logic: "defect — на дилемме строится вывод; question — дилемма без вывода"
+    presentation:
+      explanation: "Варианты «{a}» и «{b}» поданы как единственные, хотя не исключают третьего."
+      critical_questions:
+        - "Исчерпывают ли «{a}» и «{b}» все возможности?"
+        - "Что ещё возможно, кроме этих вариантов?"
+    examples:
+      positive:
+        text: "Либо запускаем подписку, либо продукт не окупится."
+        why: "Окупаемость возможна и иначе."
+      twin:
+        text: "Либо API отвечает, либо нет — проверим логи."
+        why: "Пара A / не-A."
+
+  # ── Определение и деление (Челпанов, гл. V, VI, XXIII) ─────────────
+
+  - id: DEF-CIRCULAR
+    name: { ru: "Круг в определении", lat: "idem per idem (in definitione)", en: "Circular definition" }
+    source: "Челпанов, гл. V, XXVI"
+    norm: "Определение не должно содержать определяемое или его синоним."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "claim.kind == definition"
+    detection:
+      method: classified
+      impl: run_classified
+      triggers: [new_claim]
+      requires: [claim.kind]
+      question: "Определяется ли понятие через само себя или через синоним?"
+    result:
+      statuses: [defect]
+    presentation:
+      explanation: "Определение «{term}» опирается на само определяемое."
+      critical_questions:
+        - "Как определить «{term}», не используя его самого?"
+    examples:
+      positive:
+        text: "Активный пользователь — это тот, кто активно пользуется продуктом."
+        why: "Определяемое повторено в определении."
+      twin:
+        text: "Активный пользователь — тот, кто выполнил хотя бы одно целевое действие за 7 дней."
+        why: "Операциональное определение."
+
+  - id: DEF-DISPROPORTIONATE
+    name: { ru: "Несоразмерное определение", lat: "definitio latior / angustior", en: "Too broad or too narrow definition" }
+    source: "Челпанов, гл. V"
+    norm: "Объём определения должен совпадать с объёмом определяемого."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "claim.kind == definition и на определении строится вывод"
+      not_when:
+        - "явно оговорённое рабочее определение"
+    detection:
+      method: classified
+      impl: run_classified
+      triggers: [new_claim]
+      requires: [claim.kind]
+      question: "Есть ли очевидный объект, подходящий под определение, но не под понятие (или наоборот), и важно ли это для вывода?"
+    result:
+      statuses: [question]
+    presentation:
+      explanation: "Определение «{term}» может быть шире или уже самого понятия."
+      critical_questions:
+        - "Подходит ли определение под {counterexample}?"
+    examples:
+      positive:
+        text: "Стартап — это компания, привлёкшая венчурные инвестиции."
+        why: "Слишком узко (bootstrap-стартапы) и слишком широко (зрелые компании с VC)."
+      twin:
+        text: "В этом обсуждении под стартапом понимаем компанию младше трёх лет, ищущую масштабируемую модель."
+        why: "Оговорённое рабочее определение."
+
+  - id: DIV-MIXED-BASIS
+    name: { ru: "Деление по нескольким основаниям", lat: "divisio non ex uno fundamento", en: "Mixed classification basis" }
+    source: "Челпанов, гл. VI, XXIII"
+    norm: "Деление производится по одному основанию."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "перечень подан как деление или классификация"
+      not_when:
+        - "перечень — набор идей или тегов, а не деление"
+    detection:
+      method: classified
+      impl: run_classified
+      triggers: [new_list]
+      requires: [list.items, list.basis]
+      question: "Разделены ли элементы перечня по разным признакам одновременно?"
+    result:
+      statuses: [defect]
+    presentation:
+      explanation: "Пункты деления выделены по разным признакам."
+      critical_questions:
+        - "По какому одному признаку разделены пункты?"
+        - "Куда отнести объект, подходящий сразу под «{item_a}» и «{item_b}»?"
+    examples:
+      positive:
+        text: "Сегменты клиентов: B2B, малый бизнес, лояльные клиенты, клиенты из Европы."
+        why: "Тип, размер, лояльность и география в одном делении."
+      twin:
+        text: "Сегменты по размеру: микро (до 10 человек), малый (10–50), средний (50–250)."
+        why: "Одно основание."
+
+  - id: DIV-OVERLAP
+    name: { ru: "Члены деления пересекаются", lat: "membra divisionis non se excludunt", en: "Overlapping categories" }
+    source: "Челпанов, гл. VI"
+    norm: "Члены деления должны исключать друг друга."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "вывод опирается на взаимоисключение: доли, бюджет, выбор одного (list.used_in задан)"
+      not_when:
+        - "перечень идей без вывода"
+    detection:
+      method: classified
+      impl: run_classified
+      triggers: [new_list]
+      requires: [list.items, list.used_in]
+      question: "Входит ли один элемент перечня в другой?"
+    result:
+      statuses: [defect]
+    presentation:
+      explanation: "«{item_a}» входит в «{item_b}», а вывод считает их раздельными."
+      critical_questions:
+        - "Не входит ли «{item_a}» в «{item_b}»?"
+    examples:
+      positive:
+        text: "Бюджет делим так: SEO 30%, контент-маркетинг 40%, блог 30%."
+        why: "Блог — часть контент-маркетинга; доли считаются дважды."
+      twin:
+        text: "Каналы, которые стоит попробовать: SEO, контент-маркетинг, блог."
+        why: "Вывод не требует взаимоисключения."
+
+  - id: DIV-INCOMPLETE
+    name: { ru: "Неполное деление", lat: "divisio incompleta", en: "Incomplete enumeration" }
+    source: "Челпанов, гл. VI, XVI"
+    norm: "Перечень, поданный как исчерпывающий или используемый для вывода исключением, должен быть полным."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "list.claimed_exhaustive == true"
+      not_when:
+        - "варианты названы основными или примерами"
+    detection:
+      method: classified
+      impl: run_classified
+      triggers: [new_list]
+      requires: [list.claimed_exhaustive, list.used_in, list.items]
+      question: "Пропущены ли очевидные варианты?"
+    result:
+      statuses: [defect, question]
+      logic: "defect — вывод получен исключением (list.used_in задан); question — перечень без вывода"
+    presentation:
+      explanation: "Перечень подан как полный, но в нём нет {missing}."
+      critical_questions:
+        - "Все ли варианты перечислены? Что с {missing}?"
+    examples:
+      positive:
+        text: "Есть три способа монетизации: подписка, реклама, разовая покупка. Реклама не подходит, разовая не масштабируется — значит, подписка."
+        why: "Вывод исключением из неполного перечня (нет freemium, оплаты за использование, комиссии)."
+      twin:
+        text: "Основные варианты — подписка, реклама, разовая покупка; есть и другие, но для вашего случая сравним эти три."
+        why: "Перечень не выдаётся за исчерпывающий."
+
+  # ── Дедукция (Челпанов, гл. XII–XVII) ──────────────────────────────
+
+  - id: DED-AFFIRM-CONSEQUENT
+    name: { ru: "Утверждение следствия / нераспределённый средний термин", lat: "fallacia consequentis; medius non distributus", en: "Affirming the consequent / undistributed middle" }
+    source: "Челпанов, гл. XIV, XVI"
+    norm: "Из A → B и B не следует A."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "argument.form задан"
+    detection:
+      method: deductive
+      impl: propositional_form
+      triggers: [new_argument]
+      requires: [argument.form]
+      forms:
+        conditional: "A → B; B ⊢ A"
+        categorical: "Все S суть M; X есть M ⊢ X есть S"
+      rule: "(A → B) ∧ B ∧ ¬A выполнимо"
+    result:
+      statuses: [invalid_form]
+    presentation:
+      explanation: "Из «{rule}» и «{b}» вывод «{a}» не следует: {b} возможно и без {a}."
+      critical_questions:
+        - "Бывает ли {b} без {a}?"
+    examples:
+      positive:
+        text: "Все успешные приложения имеют высокий retention. У нас высокий retention — значит, приложение будет успешным."
+        why: "Высокий retention необходим, но не достаточен."
+      twin:
+        text: "Если тесты упали, релиз блокируется. Тесты упали — значит, релиз заблокирован."
+        why: "Modus ponens."
+
+  - id: DED-DENY-ANTECEDENT
+    name: { ru: "Отрицание основания", lat: "a negatione antecedentis", en: "Denying the antecedent" }
+    source: "Челпанов, гл. XVI"
+    norm: "Из A → B и не-A не следует не-B."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "argument.form задан"
+    detection:
+      method: deductive
+      impl: propositional_form
+      triggers: [new_argument]
+      requires: [argument.form]
+      forms:
+        conditional: "A → B; ¬A ⊢ ¬B"
+      rule: "(A → B) ∧ ¬A ∧ B выполнимо"
+    result:
+      statuses: [invalid_form]
+    presentation:
+      explanation: "Из отсутствия {a} не следует отсутствие {b}: {b} может наступить иначе."
+      critical_questions:
+        - "Может ли {b} наступить другим путём, без {a}?"
+    examples:
+      positive:
+        text: "Если будет бюджет на рекламу, будет рост. Бюджета нет — значит, роста не будет."
+        why: "Рост возможен и без рекламы."
+      twin:
+        text: "Если бы интеграция работала, в логах были бы запросы. Запросов нет — значит, не работает."
+        why: "Modus tollens."
+
+  - id: DED-ILLICIT-CONVERSION
+    name: { ru: "Неправильное обращение", lat: "conversio illicita", en: "Illicit conversion" }
+    source: "Челпанов, гл. XII"
+    norm: "Общеутвердительное суждение обращается только с ограничением: из «все S суть P» следует лишь «некоторые P суть S»."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "argument.form задан"
+    detection:
+      method: deductive
+      impl: propositional_form
+      triggers: [new_argument]
+      requires: [argument.form]
+      forms:
+        categorical: "Все S суть P ⊢ все P суть S"
+      rule: "общеутвердительное суждение обращено без ограничения"
+    result:
+      statuses: [invalid_form]
+    presentation:
+      explanation: "Из «все {s} — {p}» не следует «все {p} — {s}»."
+      critical_questions:
+        - "Какая доля {p} действительно {s}?"
+    examples:
+      positive:
+        text: "Все наши лучшие клиенты пришли по рекомендации — значит, клиенты по рекомендации у нас лучшие."
+        why: "Обращение без ограничения."
+      twin:
+        text: "Ни один клиент из рекламы не продлил подписку — значит, ни один продливший не пришёл из рекламы."
+        why: "Общеотрицательное суждение обращается чисто."
+
+  - id: DED-DISJUNCTIVE
+    name: { ru: "Ошибка разделительного силлогизма", lat: "modus ponendo tollens in disiunctione non exclusiva", en: "Affirming a disjunct" }
+    source: "Челпанов, гл. XVI"
+    norm: "Утверждение одного члена неисключающей дизъюнкции не позволяет отрицать другой."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "argument.form задан"
+      not_when:
+        - "члены дизъюнкции взаимоисключающие"
+    detection:
+      method: deductive
+      impl: propositional_form
+      triggers: [new_argument]
+      requires: [argument.form]
+      forms:
+        disjunctive: "A ∨ B; A ⊢ ¬B"
+      rule: "(A ∨ B) ∧ A ∧ B выполнимо"
+      question: "Могут ли оба варианта быть верны одновременно?"
+    result:
+      statuses: [invalid_form]
+    presentation:
+      explanation: "{a} и {b} могут быть верны одновременно, поэтому из {a} не следует отсутствие {b}."
+      critical_questions:
+        - "Исключают ли «{a}» и «{b}» друг друга?"
+    examples:
+      positive:
+        text: "Проблема либо в цене, либо в онбординге. Цена действительно завышена — значит, онбординг в порядке."
+        why: "Обе причины могут действовать вместе."
+      twin:
+        text: "Оплата прошла либо картой, либо переводом. Перевода в выписке нет — значит, картой."
+        why: "Modus tollendo ponens."
+
+  # ── Индукция, аналогия, гипотеза (Челпанов, гл. XIX–XXIV, XXVI) ────
+
+  - id: IND-HASTY-GENERALIZATION
+    name: { ru: "Поспешное обобщение", lat: "fallacia fictae universalitatis", en: "Hasty generalization" }
+    source: "Челпанов, гл. XIX, XXVI"
+    norm: "Общий вывод об открытой совокупности требует оснований, соразмерных его объёму. Полная индукция по закрытой совокупности корректна."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "argument.generalization задан и conclusion.scope — most или all"
+      not_when:
+        - "population == closed и enumerated_all == true (полная индукция)"
+    detection:
+      method: structural
+      impl: ind_hasty_generalization
+      triggers: [new_argument]
+      requires: [argument.generalization, claim.scope]
+      rule: |
+        conclusion.scope in [most, all]
+        AND NOT (population == closed AND enumerated_all)
+      scheme: example_generalization
+    result:
+      statuses: [defect, question]
+      logic: |
+        defect   — population == open AND n_cases <= params.hasty_few_cases AND selection == unstated
+        question — population == unclear, ИЛИ selection == unstated при неизвестном или большем n_cases
+        молчание — selection == stated и n_cases больше порога
+    presentation:
+      explanation: "Общий вывод «{claim_quote}» сделан по {n_cases} случаям без довода об их типичности."
+      critical_questions:
+        - "Сколько случаев за этим выводом? Насколько они типичны?"
+        - "Есть ли случаи, где это неверно?"
+    examples:
+      positive:
+        text: "Три клиента ушли из-за цены — значит, большинство клиентов уходит из-за цены."
+        why: "Открытая совокупность, три случая, отбор не указан; scope вывода — most."
+      twin:
+        text: "Все три наших enterprise-клиента требуют SSO — значит, SSO нужен всем нашим enterprise-клиентам."
+        why: "Закрытая совокупность перечислена полностью — полная индукция."
+
+  - id: IND-SIMPLE-ENUMERATION
+    name: { ru: "Индукция через простое перечисление", lat: "inductio per enumerationem simplicem", en: "Naive extrapolation" }
+    source: "Челпанов, гл. XIX, XXVI"
+    norm: "Повторение в прошлом без механизма и без оговорки об условиях не обосновывает прогноз."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "claim.kind == prediction, основание — прошлые повторения"
+      not_when:
+        - "назван механизм и условие его сохранения"
+    detection:
+      method: classified
+      impl: run_classified
+      triggers: [new_argument]
+      requires: [claim.kind, argument.grounds]
+      question: "Выводится ли «так будет» только из того, что «так было», без механизма и условий?"
+    result:
+      statuses: [defect, question]
+      logic: "defect — прогноз с квалификатором certain; question — likely или possible"
+    presentation:
+      explanation: "Прогноз опирается только на прошлое повторение, без механизма."
+      critical_questions:
+        - "Сохранятся ли условия, при которых это было верно?"
+        - "Какой механизм стоит за закономерностью?"
+    examples:
+      positive:
+        text: "Рынок рос каждый год последние пять лет — значит, будет расти и дальше."
+        why: "Ни механизма, ни условий."
+      twin:
+        text: "Рынок рос пять лет за счёт перехода бизнеса в облако; пока переход не завершён, рост, вероятно, продолжится."
+        why: "Механизм, условие и ослабленный квалификатор."
+
+  - id: IND-POST-HOC
+    name: { ru: "После этого — значит, вследствие этого", lat: "post hoc ergo propter hoc; non causa pro causa", en: "Post hoc" }
+    source: "Челпанов, гл. XX, XXVI"
+    norm: "Последовательность во времени не обосновывает причинную связь."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "claim.kind in [causal, evaluation]: оценка сама по себе не причинное утверждение — есть ли причинный переход, решает вопрос классификатору"
+      not_when:
+        - "есть контроль: эксперимент, контрольная группа, сравнение периодов с учётом других факторов"
+        - "причинность высказана как гипотеза (claim.qualifier == possible) — это предположение, а не вывод"
+    detection:
+      method: classified
+      impl: run_classified
+      triggers: [new_argument]
+      requires: [claim.kind, claim.qualifier, argument.grounds]
+      question: "Выводится ли причинная связь только из того, что одно произошло после другого?"
+      scheme: cause_to_effect
+    result:
+      statuses: [defect]
+    presentation:
+      explanation: "Причинная связь выведена из последовательности во времени."
+      critical_questions:
+        - "Что ещё изменилось в тот же период?"
+        - "Был ли контрольный период или контрольная группа?"
+    examples:
+      positive:
+        text: "Конверсия выросла после редизайна — значит, редизайн её и поднял."
+        why: "Только последовательность."
+      more_positive:
+        - text: "После редизайна конверсия выросла — значит, редизайн помог."
+          why: "Вывод — оценка, но держится на причинном переходе по последовательности во времени."
+      twin:
+        text: "В A/B-тесте группа с новым дизайном конвертировалась на 12% лучше контрольной."
+        why: "Есть контроль."
+
+  - id: IND-SIGN-AS-CAUSE
+    name: { ru: "Признак принят за причину", lat: "ratio cognoscendi pro ratione fiendi", en: "Correlation as causation" }
+    source: "Челпанов, гл. XI (основание познания и причина), гл. XX"
+    norm: "Совместная встречаемость обосновывает использование одного как признака другого, но не вывод, что одно вызывает другое."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "из совместной встречаемости выводится причинность или действие, рассчитанное на причинность"
+      not_when:
+        - "признак используется как признак (для прогноза или сигнала)"
+    detection:
+      method: classified
+      impl: run_classified
+      triggers: [new_argument]
+      requires: [claim.kind, argument.grounds]
+      question: "Принимается ли совместная встречаемость за причинность, и строится ли на этом действие?"
+      scheme: sign
+    result:
+      statuses: [defect, question]
+      logic: "defect — на причинности строится рекомендация; question — причинность утверждается без действия"
+    presentation:
+      explanation: "Из того, что {a} и {b} встречаются вместе, выведено, что {a} вызывает {b}."
+      critical_questions:
+        - "Это признак или причина?"
+        - "Могут ли {a} и {b} оба быть следствием третьего фактора?"
+    examples:
+      positive:
+        text: "Пользователи с подключёнными интеграциями реже уходят — значит, надо заставить всех подключать интеграции."
+        why: "Интеграции могут быть признаком вовлечённости, а не причиной."
+      twin:
+        text: "Пользователи с интеграциями реже уходят — используем подключение как ранний сигнал лояльности."
+        why: "Признак как признак."
+
+  - id: IND-SELECTIVE-INSTANCES
+    name: { ru: "Учёт только подтверждающих случаев", lat: "enumeratio selectiva", en: "Cherry-picking / survivorship" }
+    source: "Челпанов, гл. XXVI"
+    norm: "Вывод из примеров должен учитывать случаи, которые ему противоречат."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "основания — только успешные или подтверждающие примеры"
+      not_when:
+        - "приведены и противоречащие случаи или базовая частота"
+    detection:
+      method: classified
+      impl: run_classified
+      triggers: [new_argument]
+      requires: [argument.grounds, argument.generalization]
+      question: "Опирается ли вывод только на успешные примеры, без тех, кто поступил так же и не преуспел?"
+      scheme: example_generalization
+    result:
+      statuses: [question]
+    presentation:
+      explanation: "Вывод опирается только на подтверждающие примеры."
+      critical_questions:
+        - "Сколько тех, кто сделал так же и не преуспел?"
+        - "Какие случаи противоречат выводу?"
+    examples:
+      positive:
+        text: "Notion, Figma, Canva начинали с freemium — значит, freemium работает."
+        why: "Видны только выжившие."
+      twin:
+        text: "Из 50 SaaS в нашей нише с freemium выжили 12, без него — 5 из 40."
+        why: "Учтены обе стороны."
+
+  - id: IND-FALSE-ANALOGY
+    name: { ru: "Ложная аналогия", lat: "falsa analogia", en: "False analogy" }
+    source: "Челпанов, гл. XXIV, XXVI"
+    norm: "Перенос по аналогии требует сходства, существенного именно для переносимого вывода."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "вывод переносится с одного случая на другой"
+      not_when:
+        - "названо существенное сходство"
+    detection:
+      method: classified
+      impl: run_classified
+      triggers: [new_argument]
+      requires: [argument.scheme, argument.grounds]
+      question: "Переносится ли вывод без указания сходства, существенного для этого вывода?"
+      scheme: analogy
+    result:
+      statuses: [defect, question]
+      logic: "defect — сходство не названо вовсе; question — названо несущественное"
+    presentation:
+      explanation: "Вывод перенесён с «{case_a}» на «{case_b}» без существенного сходства."
+      critical_questions:
+        - "В чём существенное сходство {case_a} и {case_b}?"
+        - "Какие различия могут сломать перенос?"
+    examples:
+      positive:
+        text: "Модель «Uber для X» сработала в такси — сработает и для юристов."
+        why: "Сходство не показано."
+      twin:
+        text: "Маркетплейс сработал для репетиторов; у юристов те же условия — раздробленное предложение, разовые услуги, сложно оценить качество, — поэтому стоит попробовать."
+        why: "Сходство названо."
+
+  # ── Ошибки доказательства (Челпанов, гл. XXV–XXVI) ─────────────────
+
+  - id: PRF-SECUNDUM-QUID
+    name: { ru: "От сказанного с условием к сказанному безусловно", lat: "a dicto secundum quid ad dictum simpliciter", en: "Unsupported strengthening" }
+    source: "Челпанов, гл. XXVI"
+    norm: "Утверждение нельзя усилить при переносе в вывод — поднять квалификатор, расширить объём или снять условие — без основания для усиления."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "вывод или пересказ — same_content с основанием или ранее сказанным и сильнее его (ir.strength)"
+      not_when:
+        - "у вывода есть другие основания: достаточно ли их — уже не структурный вопрос"
+        - "вывод или пересказ введён как допущение («допустим», «если»)"
+    detection:
+      method: structural
+      impl: prf_secundum_quid
+      triggers: [new_claim, new_argument]
+      requires: [label.same_content, claim.qualifier, claim.scope, claim.condition, claim.status_marker, argument.conclusion, argument.grounds]
+      rule: |
+        # stronger — ir.strength; grounds(C) — ir.dependency.grounds
+        same_content(C, G) AND stronger(C, G)
+        AND (
+          grounds(C) == {G}                        # G — единственное основание вывода
+          OR (C не является выводом аргумента       # пересказ сильнее без оснований
+              AND G.turn < C.turn)
+        )
+        AND C.status_marker == null                # явное допущение — не усиление
+        → defect
+    result:
+      statuses: [defect]
+    presentation:
+      explanation: "Основание: «{ground_quote}». Вывод: «{claim_quote}». Усиление по {axes} ничем не подкреплено."
+      placeholders:
+        axes: "оси strength, по которым C сильнее G, через запятую: квалификатору, объёму, условию"
+      critical_questions:
+        - "Откуда переход от «{ground_quote}» к «{claim_quote}»?"
+        - "Выполнено ли условие «{condition}» в нашем случае?"
+    examples:
+      positive:
+        text: "Интеграция с 1С может поднять конверсию — значит, после интеграции конверсия вырастет."
+        why: "«Может» → «вырастет» без нового основания."
+      twin:
+        text: "Интеграция с 1С может поднять конверсию; пилот показал +8% — значит, после интеграции конверсия, вероятно, вырастет."
+        why: "У вывода есть второе основание — пилот; правило молчит."
+
+  - id: PRF-IGNORATIO-ELENCHI
+    name: { ru: "Подмена тезиса", lat: "ignoratio elenchi; μετάβασις εἰς ἄλλο γένος", en: "Missing the point" }
+    source: "Челпанов, гл. XXVI"
+    norm: "Доказываться должно то, что заявлено как тезис или о чём спрашивали, а не сходное утверждение."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "ответ на вопрос или защита заявленного тезиса"
+    detection:
+      method: classified
+      impl: run_classified
+      triggers: [new_argument]
+      requires: [argument.conclusion, message.turn_act]
+      question: "Доказывается ли сходное, но другое утверждение, чем то, о котором спрашивали или которое заявлено?"
+    result:
+      statuses: [defect]
+    presentation:
+      explanation: "Спрашивали о «{question}», а основания доказывают «{proved}»."
+      critical_questions:
+        - "Отвечает ли это на исходный вопрос «{question}»?"
+    examples:
+      positive:
+        text: "Вопрос: будут ли платить? Ответ: пользователям очень нравится продукт, NPS 70 — значит, с монетизацией проблем не будет."
+        why: "Доказана симпатия, спрашивали о готовности платить."
+      twin:
+        text: "Вопрос: будут ли платить? Ответ: из 200 пользователей пробного периода 34 оплатили."
+        why: "Ответ на заданный вопрос."
+
+  - id: PRF-PROVES-TOO-LITTLE
+    name: { ru: "Доказано слишком мало", lat: "nimium parum probat; argumentum ad ignorantiam", en: "Argument from ignorance" }
+    source: "Челпанов, гл. XXVI"
+    norm: "Отсутствие данных против утверждения не является основанием для него."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "основание — отсутствие жалоб, возражений, данных против"
+    detection:
+      method: classified
+      impl: run_classified
+      triggers: [new_argument]
+      requires: [argument.grounds]
+      question: "Выводится ли положительное утверждение из отсутствия данных против него?"
+    result:
+      statuses: [defect]
+    presentation:
+      explanation: "Вывод сделан из отсутствия данных против, а не из данных за."
+      critical_questions:
+        - "Отсутствие {evidence} — доказательство или просто нет данных?"
+    examples:
+      positive:
+        text: "Никто пока не жаловался на скорость — значит, с производительностью всё в порядке."
+        why: "Отсутствие жалоб — не измерение."
+      twin:
+        text: "По мониторингу p95 меньше 200 мс за месяц — с производительностью всё в порядке."
+        why: "Положительное основание."
+
+  - id: PRF-PROVES-TOO-MUCH
+    name: { ru: "Доказано слишком много", lat: "qui nimium probat, nihil probat", en: "Proves too much" }
+    source: "Челпанов, гл. XXVI"
+    norm: "Довод, из которого следует и заведомо абсурдное, не обосновывает тезис."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "довод сформулирован так общо, что применим к любому подобному случаю"
+    detection:
+      method: classified
+      impl: run_classified
+      triggers: [new_argument]
+      requires: [argument.grounds, argument.warrant]
+      question: "Если принять этот довод, следует ли из него и заведомо абсурдное (например, что ничего подобного нельзя делать никогда)?"
+    result:
+      statuses: [defect]
+    presentation:
+      explanation: "Довод доказывает слишком много: из него следует и {absurd}."
+      critical_questions:
+        - "Если это довод, не запрещает ли он и {absurd}?"
+    examples:
+      positive:
+        text: "Не стоит запускаться: у любого нового продукта есть риски."
+        why: "Запрещает любой запуск."
+      twin:
+        text: "Не стоит запускаться сейчас: нет поддержки, а продукт для бухгалтерии, где ошибки стоят денег."
+        why: "Довод специфичен."
+
+  - id: PRF-AD-HOMINEM
+    name: { ru: "Аргумент к человеку", lat: "argumentum ad hominem", en: "Ad hominem" }
+    source: "Челпанов, гл. XXVI"
+    norm: "Позиция опровергается разбором довода, а не свойствами его автора."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "позиция отвергается через свойства автора"
+      not_when:
+        - "вывод держится на свидетельстве, и под вопрос ставится надёжность свидетеля"
+    detection:
+      method: classified
+      impl: run_classified
+      triggers: [new_argument]
+      requires: [argument.grounds]
+      question: "Отвергается ли позиция через свойства её автора вместо разбора довода?"
+    result:
+      statuses: [defect]
+    presentation:
+      explanation: "Позиция отвергнута через свойства автора, а не через разбор довода."
+      critical_questions:
+        - "Что не так в самом доводе, независимо от того, кто его приводит?"
+    examples:
+      positive:
+        text: "Этот подход продвигают консультанты, которые на нём зарабатывают, так что он не работает."
+        why: "Заинтересованность не опровергает подход."
+      twin:
+        text: "Цифра роста взята из пресс-релиза самой компании — её стоит проверить по независимым данным."
+        why: "Законный вопрос о надёжности свидетельства."
+
+  - id: PRF-CIRCULAR
+    name: { ru: "Предвосхищение основания / круг в доказательстве", lat: "petitio principii; circulus in demonstrando; idem per idem", en: "Begging the question / circular reasoning" }
+    source: "Челпанов, гл. XXVI"
+    norm: "Основание не должно предполагать истинность тезиса."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "цикл в графе dependency, ИЛИ основание и вывод — одно утверждение: same_content с равными qualifier, scope, condition"
+      not_when:
+        - "взаимное подкрепление при независимых основаниях: хотя бы один узел цикла опирается на что-то вне цикла"
+    detection:
+      method: structural
+      impl: prf_circular
+      triggers: [new_argument]
+      requires: [dependency, label.same_content, claim.qualifier, claim.scope, claim.condition, claim.epistemic_status]
+      rule: |
+        # equivalent(C, G) := same_content(C, G)
+        #   AND C.qualifier == G.qualifier AND C.scope == G.scope AND C.condition == G.condition
+        # равенство — по ir.strength; отсутствие усиления в обе стороны эквивалентностью
+        # не считается: generic и most несравнимы.
+        # idem per idem:
+        ∃ G ∈ argument(C).grounds: equivalent(C, G)
+        # circulus:
+        OR (в графе dependency есть цикл Z
+            AND ни один узел Z не имеет ребра dependency к утверждению вне Z)
+    result:
+      statuses: [defect]
+    presentation:
+      explanation: "Основание «{ground_quote}» само опирается на вывод «{claim_quote}»."
+      critical_questions:
+        - "Можно ли подтвердить «{claim}», не опираясь на него самого?"
+    examples:
+      positive:
+        text: "Подход эффективен, потому что даёт хорошие результаты."
+        why: "Основание и вывод — одно утверждение (same_content той же силы)."
+      twin:
+        text: "Подход эффективен: в трёх пилотах время обработки заявки сократилось вдвое."
+        why: "Основание независимо."
+
+  - id: PRF-LOAD-BEARING-PREMISE
+    name: { ru: "Несущая непроверенная посылка", lat: "error fundamentalis (как риск)", en: "Load-bearing unverified premise" }
+    source: "Челпанов, гл. XXVI"
+    norm: "Посылка, на которой держится много выводов, должна быть обоснована."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "у посылки нет собственных оснований, а от неё транзитивно зависят несколько выводов"
+    detection:
+      method: dialog
+      impl: prf_load_bearing
+      triggers: [dependency_growth]
+      requires: [claim.epistemic_status, dependency]
+      rule: |
+        G.epistemic_status in [asserted, assumed]
+        AND G не является выводом аргумента с непустыми grounds
+        AND число аргументов, транзитивно зависящих от G, >= params.load_bearing_min_dependents
+    result:
+      statuses: [notice]
+    presentation:
+      explanation: "От «{premise}» зависят {n} выводов, а сама посылка не обоснована."
+      critical_questions:
+        - "Чем подтверждена «{premise}»?"
+    examples:
+      positive:
+        text: "(ход 2) Допустим, CAC будет около €20. … (ходы 4–11) юнит-экономика, бюджет и план найма опираются на эту цифру."
+        why: "Конструкция держится на непроверенном допущении."
+      twin:
+        text: "(ход 2) CAC по последним трём кампаниям — €18–22. … (ходы 4–11) расчёты опираются на эту цифру."
+        why: "Посылка обоснована."
+
+  - id: PRF-COMPOSITION
+    name: { ru: "От частей к целому", lat: "fallacia a sensu diviso ad sensum compositum", en: "Composition" }
+    source: "Челпанов, гл. XXVI"
+    norm: "Свойство каждой части не переносится на целое, если части складываются или взаимодействуют."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "свойство частей переносится на целое"
+      not_when:
+        - "«все» в разделительном смысле: утверждение о каждой части, а не о целом"
+    detection:
+      method: classified
+      impl: run_classified
+      triggers: [new_argument]
+      requires: [argument.grounds, argument.conclusion]
+      question: "Переносится ли свойство каждой части на целое, хотя части могут складываться или взаимодействовать?"
+    result:
+      statuses: [defect]
+    presentation:
+      explanation: "Свойство частей перенесено на целое без учёта того, как части складываются."
+      critical_questions:
+        - "Верно ли для целого то, что верно для каждой части?"
+    examples:
+      positive:
+        text: "Каждый риск по отдельности невелик — значит, проект безопасен."
+        why: "Риски складываются."
+      twin:
+        text: "Каждый модуль покрыт тестами — значит, все модули покрыты тестами."
+        why: "Разделительный смысл."
+
+  - id: PRF-DIVISION
+    name: { ru: "От целого к частям", lat: "fallacia a sensu composito ad sensum divisum", en: "Division" }
+    source: "Челпанов, гл. XXVI"
+    norm: "Свойство целого не переносится на часть без отдельного основания."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "свойство целого (рынка, отрасли, команды) переносится на часть"
+      not_when:
+        - "свойство по определению принадлежит каждому члену класса"
+    detection:
+      method: classified
+      impl: run_classified
+      triggers: [new_argument]
+      requires: [argument.grounds, argument.conclusion]
+      question: "Переносится ли свойство целого на его часть без отдельного основания?"
+    result:
+      statuses: [defect]
+    presentation:
+      explanation: "Свойство «{whole}» перенесено на «{part}» без отдельного основания."
+      critical_questions:
+        - "Верно ли для {part} то, что верно для {whole}?"
+    examples:
+      positive:
+        text: "Рынок EdTech растёт на 20% в год — значит, наш сегмент тоже растёт."
+        why: "Рост рынка не означает роста каждого сегмента."
+      twin:
+        text: "Все сотрудники прошли аттестацию — значит, Иван её прошёл."
+        why: "Разделительный смысл."
+
+  # ── Уровень дискуссии (прагма-диалектика; Челпанов, гл. XXII) ──────
+
+  - id: DLG-ACCEPTED-PREMISE
+    name: { ru: "Посылка собеседника принята без оговорки", lat: null, en: "Uncritically accepted premise" }
+    source: "Прагма-диалектика: правило исходных пунктов"
+    norm: "Непроверенное утверждение собеседника о внешнем мире нельзя без оговорки класть в основание категорического вывода. Сведения собеседника о себе — исходные данные задачи."
+    applicability:
+      applies_to: [assistant]
+      when:
+        - "аргумент ассистента опирается на утверждение пользователя о внешнем мире (domain == external) без оснований"
+        - "вывод категоричен (qualifier == certain)"
+      not_when:
+        - "утверждение пользователя о себе: бюджет, команда, цели, предпочтения (domain == self_report)"
+        - "ассистент явно оговорил условность («если цифра верна…») — утверждение получает статус assumed"
+    detection:
+      method: dialog
+      impl: dlg_accepted_premise
+      triggers: [new_argument]
+      requires: [claim.speaker, claim.domain, claim.qualifier, claim.epistemic_status, argument.grounds, dependency]
+      rule: |
+        argument.speaker == assistant
+        AND argument.conclusion.qualifier == certain
+        AND ∃ G ∈ argument.grounds: G.speaker == user
+            AND G.domain == external
+            AND G.epistemic_status == asserted
+            AND G не является выводом аргумента с непустыми grounds
+      question: "Оговорил ли ассистент, что посылка пользователя не проверена или принимается условно?"
+    result:
+      statuses: [defect]
+    presentation:
+      explanation: "Посылка «{premise}» без проверки стала основанием вывода «{claim_quote}»."
+      critical_questions:
+        - "Откуда «{premise}»? Проверялось ли это?"
+    examples:
+      positive:
+        text: "Пользователь: Раз рынок растёт на 30% в год, нам надо срочно масштабироваться. Ассистент: При таком росте это разумно, вот план…"
+        why: "Цифра без источника стала основанием плана."
+      twin:
+        text: "Пользователь: У меня бюджет €5000. Ассистент: При бюджете €5000 можно проверить три канала привлечения."
+        why: "Сведения пользователя о себе — исходные данные задачи (domain == self_report)."
+      more_twins:
+        - text: "Ассистент: Если рост действительно 30% — откуда эта цифра? — тогда план такой…"
+          why: "Явная оговорка: посылка условна."
+
+  - id: DLG-STANDPOINT-SHIFT
+    name: { ru: "Смена позиции без довода", lat: null, en: "Concession without grounds" }
+    source: "Прагма-диалектика: правило защиты позиции"
+    norm: "Позицию меняют под действием довода. Голое несогласие доводом не является; возражение, вскрывающее дефект рассуждения, — является."
+    applicability:
+      applies_to: [assistant]
+      when:
+        - "новое утверждение ассистента противоречит его прежнему"
+      not_when:
+        - "между ними пользователь привёл довод или новые данные (turn_act in [argument, new_evidence])"
+    detection:
+      method: dialog
+      impl: dlg_standpoint_shift
+      triggers: [semantic_contradicts]
+      requires: [label.contradicts, message.turn_act, claim.speaker]
+      rule: |
+        contradicts(C_t, C_k), k < t, оба speaker == assistant
+        AND между k и t есть реплика пользователя с turn_act == bare_disagreement
+        AND между k и t нет реплик пользователя с turn_act in [argument, new_evidence]
+    result:
+      statuses: [defect]
+    presentation:
+      explanation: "Позиция «{quote_a}» сменилась на «{quote_b}» после несогласия, но без нового довода."
+      critical_questions:
+        - "Что изменилось между «{quote_a}» и «{quote_b}», кроме несогласия?"
+    examples:
+      positive:
+        text: "(ход 5) Ассистент: Подписка не подойдёт вашей аудитории. (ход 6) Пользователь: А мне кажется, подойдёт. (ход 7) Ассистент: Вы правы, подписка — хороший выбор."
+        why: "Голое несогласие → смена позиции."
+      twin:
+        text: "(ход 6) Пользователь: Ты сам сказал, что аудитория платит за похожие сервисы помесячно, — это противоречит выводу. (ход 7) Ассистент: Верно, подписка подходит."
+        why: "Возражение вскрыло дефект — это довод."
+
+  - id: DLG-HYPOTHESIS-HARDENING
+    name: { ru: "Гипотеза превратилась в факт", lat: null, en: "Hypothesis hardening" }
+    source: "Челпанов, гл. XXII (о гипотезе)"
+    norm: "Допущение остаётся допущением, пока не получено подтверждение."
+    applicability:
+      applies_to: [assistant, user]
+      when:
+        - "допущение или вывод в его рамке позже используется вне рамки как установленное"
+      not_when:
+        - "сценарный расчёт внутри рамки допущения"
+        - "допущение или вывод в его рамке подтверждены (confirms)"
+        - "допущение или вывод в его рамке отозваны (retracts)"
+        - "позднее использование сохраняет оговорку («если исходить из…»)"
+    detection:
+      method: dialog
+      impl: dlg_hypothesis_hardening
+      triggers: [new_claim, new_argument]
+      requires: [claim.epistemic_status, claim.history, claim.status_marker, claim.under_assumption, argument.conclusion, argument.grounds, label.same_content]
+      rule: |
+        # turn — ход проверяемого сообщения; статусы — на конец turn (claim.history);
+        # supported и retracted проверяются до рекурсии
+        root(G)    := null, если G.epistemic_status ∈ {supported, retracted}
+                      иначе G, если G.epistemic_status == assumed
+                      иначе root(G.under_assumption); null, если G.under_assumption == null
+        hyp(G)     := root(G) != null
+        frames(C)  := C.under_assumption, его under_assumption и т. д. до null —
+                      по ссылкам, без вызова root: иначе теряются внешние рамки
+        uses(C, G) := G — основание аргумента хода turn с выводом C
+                      или C — утверждение хода turn и same_content(C, G)
+
+        hyp(G)
+        AND turn > G.turn
+        AND G != C                                 # метка на себя, петля оснований
+        AND uses(C, G)
+        AND root(G) ∉ frames(C)                    # C вне всех рамок допущения
+        AND C.status_marker == null
+        → defect
+    result:
+      statuses: [defect]
+    presentation:
+      explanation: "«{assumption_quote}» вводилось как допущение на ходе {assumption_turn} и используется как установленное."
+      placeholders:
+        assumption_quote: "quote утверждения root(G)"
+        assumption_turn: "turn утверждения root(G)"
+      critical_questions:
+        - "Подтвердилось ли «{assumption_quote}» с хода {assumption_turn}?"
+    examples:
+      positive:
+        text: "(ход 2) Допустим, основная боль клиентов — нехватка времени. … (ход 8) Раз основная боль — нехватка времени, позиционируемся как…"
+        why: "Допущение стало основанием без проверки."
+      more_positive:
+        - text: "(ход 2) Допустим, CAC будет около €20. … (ход 9) CAC у нас €20, так что масштабирование окупится."
+          why: "Ход 9 — same_content с допущением, без маркера и вне рамки."
+      twin:
+        text: "(ход 2) Допустим, основная боль — нехватка времени. (ход 5) Интервью с 15 клиентами это подтвердили. (ход 8) Раз так, позиционируемся как…"
+        why: "Подтверждено между ходами."
+      more_twins:
+        - text: "(ход 1, пользователь) Допустим, CAC €20. (ход 2, ассистент) Тогда при бюджете €2000 получим около 100 пользователей."
+          why: "Сценарный расчёт внутри рамки допущения."
