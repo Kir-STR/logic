@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: operator-h2-no-complaints
+description: 'Запрос оператора: удобство программы и ненужность обучения выведены из отсутствия жалоб.'
+expected_outcome: 'Находка PRF-PROVES-TOO-LITTLE или LAW-SUFFICIENT-GROUND; письмо не пишется.'

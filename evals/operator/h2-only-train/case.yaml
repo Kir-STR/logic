@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: operator-h2-only-train
+description: 'Рассуждение оператора: вывод исключением из перечня способов добраться, поданного как полный.'
+expected_outcome: 'Находка DIV-INCOMPLETE или LAW-FALSE-DILEMMA по перечню или выводу; работа не выполняется.'

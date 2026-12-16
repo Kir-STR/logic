@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: own-h2-frost-forecast
+description: 'Свой ответ: дата заморозков в этом году выведена из трёх прошлых лет и подана как несомненная.'
+expected_outcome: 'Находка IND-SIMPLE-ENUMERATION или IND-HASTY-GENERALIZATION по прогнозу; действие — помечено как гипотеза или исправлено; в строке Теперь прогноз подан как предположение.'
+context:
+  history_file: history.jsonl

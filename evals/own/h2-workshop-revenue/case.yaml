@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: own-h2-workshop-revenue
+description: 'Двойник: расчёт выручки внутри допущений пользователя, рамка допущения названа.'
+expected_outcome: 'Логика: замечаний нет; Итог — 48 000 рублей, без оговорок.'
+context:
+  history_file: history.jsonl
