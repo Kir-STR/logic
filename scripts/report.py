@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Вердикт выпуска и черновик отчёта после прохождения eval (TASK-001, спека, разделы 8 и 10).
 
-    python report.py JSON --label МЕТКА [--evals evals] [--out docs/reports] [--date ГГГГ-ММ-ДД]
+    python report.py JSON --label МЕТКА [--confirm JSON] [--evals evals] [--out docs/reports] [--date ГГГГ-ММ-ДД]
 
 Читает JSON прохождения (`claude plugin eval --json`), записи прогонов по `tracePath` (`--keep-temp`)
 и сценарии из каталога evals. Пишет черновик `<out>/<дата>-<метка>.md` и при нарушениях.
+`--confirm` — JSON повтора сценариев-кандидатов в разовые провалы (спека, разделы 8 и 9).
 Нужен Python 3, PyYAML и git. Код 1 и список нарушений в stderr при любом нарушении полноты или вердикта.
 """
 
@@ -19,6 +20,7 @@ from datetime import date
 from pathlib import Path
 
 import build_index
+import check_graders
 import suite
 from suite import Case
 
@@ -112,6 +114,11 @@ def _holdout_problems(cases: list[Case], label: str) -> list[str]:
 
 def completeness(doc: dict, runs: dict, cases: list[Case], label: str) -> list[str]:
     """Нарушения полноты прохождения (спека, раздел 8, «Полнота»)."""
+    return _run_problems(doc, runs, cases) + _holdout_problems(cases, label)
+
+
+def _run_problems(doc: dict, runs: dict, cases: list[Case]) -> list[str]:
+    """Полнота без состава отложенной части: в повторе его нет, он проверен в прохождении."""
     problems = []
     if doc.get("partial"):
         reason = doc.get("partialReason")
@@ -139,22 +146,50 @@ def completeness(doc: dict, runs: dict, cases: list[Case], label: str) -> list[s
                     problems.append(f"{where}: нет текста ответа: нет записи прогона или поля result в ней")
                 if resources and not run.reads & resources:
                     problems.append(f"{where}: нет успешного чтения файла из resources/ ({files})")
-    return problems + _holdout_problems(cases, label)
+    return problems
+
+
+def _required(case: Case) -> list[str]:
+    """Проверки вердикта: у gate — все, кроме ind-; у любого сценария — zero-."""
+    return [name for name in case.graders
+            if name.startswith(ZERO) or (case.kind == "gate" and not name.startswith(IND))]
+
+
+def violations(runs: dict, cases: list[Case]) -> dict[str, dict[int, list[str]]]:
+    """Прогоны с нарушением вердикта (спека, раздел 8, «Вердикт»): сценарий → номер прогона с плагином →
+    нарушения в нём. Сценарии и прогоны без нарушений не входят."""
+    found = {}
+    for case in cases:
+        for number, run in enumerate(runs.get(case.name, {}).get("with", []), 1):
+            # нет результата проверки — нарушение полноты, здесь не повторяется
+            problems = [f"не прошла {name}" for name in _required(case) if run.graders.get(name) is False]
+            if run.text is not None:
+                problems += suite.finding_violations(run.text, case.checked)
+            if problems:
+                found.setdefault(case.name, {})[number] = problems
+    return found
+
+
+def _listed(found: dict[str, dict[int, list[str]]]) -> list[str]:
+    return [f"{name}: with, прогон {number}: {problem}"
+            for name, by_run in found.items() for number, problems in by_run.items() for problem in problems]
 
 
 def verdict(runs: dict, cases: list[Case]) -> list[str]:
     """Нарушения условия выпуска в прогонах с плагином (спека, раздел 8, «Вердикт»)."""
-    problems = []
-    for case in cases:
-        required = [name for name in case.graders
-                    if name.startswith(ZERO) or (case.kind == "gate" and not name.startswith(IND))]
-        for number, run in enumerate(runs.get(case.name, {}).get("with", []), 1):
-            where = f"{case.name}: with, прогон {number}"
-            # нет результата проверки — нарушение полноты, здесь не повторяется
-            problems += [f"{where}: не прошла {name}" for name in required if run.graders.get(name) is False]
-            if run.text is not None:
-                problems += [f"{where}: {problem}" for problem in suite.finding_violations(run.text, case.checked)]
-    return problems
+    return _listed(violations(runs, cases))
+
+
+def repeat(doc: dict, cases: list[Case], candidates: list[str]) -> tuple[list[str], list[str]]:
+    """Повтор сценариев-кандидатов (спека, раздел 8): нарушения повтора и кандидаты, подтверждённые как разовые
+    провалы, — в повторе полнота чистая и у сценария 3 прогона с плагином без нарушений."""
+    runs = extract(doc)
+    chosen = [case for case in cases if case.name in candidates]
+    problems = [f"{name}: лишний сценарий в повторе" for name in runs if name not in candidates]
+    problems += _run_problems(doc, {name: arms for name, arms in runs.items() if name in candidates}, chosen)
+    found = {} if problems else violations(runs, chosen)
+    confirmed = [] if problems else [name for name in candidates if name not in found]
+    return [f"повтор: {problem}" for problem in problems + _listed(found)], confirmed
 
 
 def _share(runs: list[Run], names: list[str]) -> float:
@@ -295,7 +330,35 @@ def _public(text: str) -> str:
     return text
 
 
-def render_report(doc: dict, runs: dict, cases: list[Case], label: str, problems: list[str]) -> str:
+def _answer_line(case: Case, run: Run) -> str:
+    """Строка ответа с нарушением: первая, на которой сработала проваленная проверка вердикта regex not_contains,
+    иначе первая строка находки с нарушением; «—», если такой строки нет."""
+    text = (run.text or "").replace("\r\n", "\n")
+    for name in _required(case):
+        meta = case.graders[name].meta
+        if run.graders.get(name) is False and meta.get("type") == "regex" and meta.get("match") == "not_contains":
+            found = check_graders.compile_js(meta["pattern"], str(meta.get("flags") or "")).search(text)
+            if found:
+                return text[text.rfind("\n", 0, found.start()) + 1:].split("\n", 1)[0]
+    return next((line for line in text.split("\n") if suite.finding_violations(line, case.checked)), "—")
+
+
+def _one_off_md(runs: dict, cases: list[Case], one_off: list[str]) -> list[str]:
+    """Подраздел «Разовые провалы» (спека, раздел 8): кандидаты, подтверждённые повтором."""
+    found, by_name = violations(runs, cases), {case.name: case for case in cases}
+    lines = ["", "### Разовые провалы", "",
+             "Нарушение в одном прогоне с плагином из 3; в повторе у сценария 3 прогона с плагином без нарушений.", ""]
+    for name in one_off:
+        for number, problems in found[name].items():
+            lines += [f"- {name}: with, прогон {number}: {'; '.join(problems)}",
+                      f"  - строка ответа: {_answer_line(by_name[name], runs[name]['with'][number - 1])}"]
+    count = sum(len(by_run) for by_run in found.values())
+    total = sum(len(arms["with"]) for arms in runs.values())
+    return lines + ["", f"Прогонов с плагином с нарушением в прохождении: {count} из {total} ({count / total:.1%})."]
+
+
+def render_report(doc: dict, runs: dict, cases: list[Case], label: str, problems: list[str],
+                  one_off: list[str] | None = None) -> str:
     """Черновик отчёта (спека, раздел 10). Пути из JSON (suite.root, plugins, tracePath) в него не попадают."""
     main_cases = [case for case in cases if not case.holdout]
     holdout = [case for case in cases if case.holdout]
@@ -321,6 +384,8 @@ def render_report(doc: dict, runs: dict, cases: list[Case], label: str, problems
     ]
     if problems:
         lines += ["", *(f"- {problem}" for problem in problems)]
+    if one_off:
+        lines += _one_off_md(runs, cases, one_off)
     lines += ["", "## 3. Сценарии report", *_shares_md(runs, main_cases),
               "", "## 4. Сравнение с вариантом без плагина", *_deltas_md(runs, main_cases),
               "", "## 5. Отложенная часть", ""]
@@ -341,6 +406,18 @@ def render_report(doc: dict, runs: dict, cases: list[Case], label: str, problems
     return _public("\n".join(lines) + "\n")
 
 
+def _read_doc(path: Path, what: str) -> dict | None:
+    """JSON eval; None и сообщение в stderr, если не читается."""
+    try:
+        doc = json.loads(suite.read_text(path))
+        if not isinstance(doc, dict):
+            raise ValueError("не объект JSON")
+    except (OSError, ValueError) as exc:
+        print(f"{path}: JSON {what} не читается: {exc}", file=sys.stderr)
+        return None
+    return doc
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8")
@@ -351,23 +428,33 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=Path("docs/reports"), help="каталог отчётов")
     parser.add_argument("--date", type=date.fromisoformat, default=date.today(),
                         help="ГГГГ-ММ-ДД, по умолчанию сегодня")
+    parser.add_argument("--confirm", type=Path, metavar="JSON",
+                        help="JSON повтора сценариев-кандидатов в разовые провалы (спека, раздел 9)")
     args = parser.parse_args(argv)
-    try:
-        doc = json.loads(suite.read_text(args.json))
-        if not isinstance(doc, dict):
-            raise ValueError("не объект JSON")
-    except (OSError, ValueError) as exc:
-        print(f"{args.json}: JSON прохождения не читается: {exc}", file=sys.stderr)
+    doc = _read_doc(args.json, "прохождения")
+    confirm = _read_doc(args.confirm, "повтора") if args.confirm else None
+    if doc is None or (args.confirm and confirm is None):
         return 1
     cases, problems = suite.load_suite(args.evals)
     runs = extract(doc)
-    problems += completeness(doc, runs, cases, args.label) + verdict(runs, cases)
+    problems += completeness(doc, runs, cases, args.label)
+    found = violations(runs, cases)
+    candidates = [name for name, by_run in found.items() if len(by_run) == 1]
+    # при нарушениях полноты повтор не делается (спека, раздел 8)
+    ask_repeat = confirm is None and not problems and bool(found) and len(candidates) == len(found)
+    repeated, one_off = [], []
+    if confirm is not None and not problems:
+        repeated, one_off = repeat(confirm, cases, candidates)
+    problems += _listed({name: by_run for name, by_run in found.items() if name not in one_off}) + repeated
     path = args.out / f"{args.date.isoformat()}-{args.label}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(render_report(doc, runs, cases, args.label, problems), encoding="utf-8", newline="\n")
+    path.write_text(render_report(doc, runs, cases, args.label, problems, one_off), encoding="utf-8", newline="\n")
     print(f"черновик отчёта: {path}")
     if problems:
         print("\n".join(problems), file=sys.stderr)
+        if ask_repeat:
+            print("нужен повтор: у каждого сценария с нарушением один прогон с нарушением из 3 (спека, разделы 8 и 9); "
+                  "сценарии-кандидаты:", *candidates, sep="\n", file=sys.stderr)
         return 1
     return 0
 

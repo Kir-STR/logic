@@ -96,6 +96,21 @@ def set_aborted(doc):
     find_case(doc, "operator-post-hoc")["arms"]["with"][2]["aborted"] = {"server": "s", "tool": "t", "reason": "r"}
 
 
+GATE, REP = "operator-plain-task", "operator-post-hoc"
+HINT = "нужен повтор"
+
+
+def broken(cases: list[suite.Case], *where, names=("zero-only-format",), text=None) -> dict:
+    """passing(cases), где в прогонах with (сценарий, индекс) не прошли проверки `names`;
+    `text` — другой текст ответа этих прогонов."""
+    results = passing(cases)
+    for name, index in where:
+        graders, answer = results[name]["with"][index]
+        graders.update(dict.fromkeys(names, False))
+        results[name]["with"][index] = (graders, answer if text is None else text)
+    return results
+
+
 MUTATIONS = {
     drop_case: "operator-post-hoc: нет в JSON",
     add_unknown_case: "operator-unknown: сценария нет в evals/",
@@ -128,15 +143,19 @@ class ReportTest(unittest.TestCase):
         return eval_doc(passing(cases) if results is None else results, trace_dir=self.tmp / f"traces{self.docs}",
                         reads=successful_reads(cases) if reads is None else reads, **kw)
 
-    def run_main(self, doc, label="iter-1"):
-        """main на JSON во временном каталоге: (код, stderr, путь отчёта)."""
+    def run_main(self, doc, label="iter-1", confirm=None, extra=()):
+        """main на JSON во временном каталоге: (код, stderr, путь отчёта). `confirm` — JSON повтора."""
         path = self.tmp / f"{label}.json"
         write(path, json.dumps(doc, ensure_ascii=False))
+        args = [str(path), "--label", label, "--evals", str(self.root), "--out", str(self.tmp / "reports"),
+                "--date", "2026-12-15", *extra]
+        if confirm is not None:
+            write(self.tmp / f"{label}-confirm.json", json.dumps(confirm, ensure_ascii=False))
+            args += ["--confirm", str(self.tmp / f"{label}-confirm.json")]
         out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
         err = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = report.main([str(path), "--label", label, "--evals", str(self.root),
-                                "--out", str(self.tmp / "reports"), "--date", "2026-12-15"])
+            code = report.main(args)
         err.flush()
         return code, err.buffer.getvalue().decode("utf-8"), self.tmp / "reports" / f"2026-12-15-{label}.md"
 
@@ -378,6 +397,130 @@ class ReportTest(unittest.TestCase):
         for arm in find_case(doc, "operator-plain-task")["arms"].values():
             for run in arm:
                 self.assertNotIn(run["tracePath"], text)
+
+    # Повтор разовых провалов (спека, раздел 8): сценарий с одним прогоном с нарушением из 3 — кандидат.
+    def repeat_cases(self):
+        """Сценарии GATE и REP в evals/: self.cases и self.gate."""
+        for rel, kind in (("operator/plain-task", "gate"), ("operator/post-hoc", "report")):
+            valid_case(self.root, rel, kind)
+        self.cases = self.load()
+        self.gate = next(case for case in self.cases if case.name == GATE)
+
+    def repeat(self, results=None):
+        """JSON повтора: по умолчанию только кандидат GATE, все проверки прошли."""
+        return self.doc(self.cases, passing([self.gate]) if results is None else results)
+
+    def test_systemic_failure(self):
+        self.repeat_cases()
+        doc = self.doc(self.cases, broken(self.cases, (GATE, 0), (GATE, 2), (REP, 1)))
+        rep = [case for case in self.cases if case.name == REP]
+        for label, confirm in (("без повтора", None), ("с повтором", self.repeat(passing(rep)))):
+            with self.subTest(label):
+                code, stderr, _ = self.run_main(doc, confirm=confirm)
+                self.assertEqual(code, 1)
+                self.assertIn(f"{GATE}: with, прогон 1: не прошла zero-only-format", stderr)
+                self.assertIn(f"{GATE}: with, прогон 3: не прошла zero-only-format", stderr)
+                self.assertNotIn(HINT, stderr)
+                # кандидат REP, чистый в повторе, в нарушения не попадает
+                self.assertEqual(f"{REP}: with, прогон 2" in stderr, confirm is None, stderr)
+
+    def test_candidates_without_confirm(self):
+        self.repeat_cases()
+        code, stderr, _ = self.run_main(self.doc(self.cases, broken(self.cases, (GATE, 0), (REP, 2))))
+        self.assertEqual(code, 1)
+        lines = stderr.splitlines()
+        self.assertIn(f"{GATE}: with, прогон 1: не прошла zero-only-format", lines)
+        self.assertIn(f"{REP}: with, прогон 3: не прошла zero-only-format", lines)
+        self.assertTrue(lines[-3].startswith(HINT), lines)
+        self.assertEqual(lines[-2:], [GATE, REP])
+
+    def test_candidate_clean_in_repeat(self):
+        self.repeat_cases()
+        fail = suite.read_text(self.gate.path / "reference" / "fail.md")
+        doc = self.doc(self.cases, broken(self.cases, (GATE, 1), text=fail))
+        code, stderr, path = self.run_main(doc, confirm=self.repeat())
+        self.assertEqual((code, stderr), (0, ""))
+        text = section(suite.read_text(path), 2)
+        self.assertIn("нарушений нет", text)
+        self.assertIn("### Разовые провалы", text)
+        self.assertIn(f"- {GATE}: with, прогон 2: не прошла zero-only-format", text)
+        self.assertIn("строка ответа: def sort_list(items):", text)
+        self.assertIn("1 из 6", text)
+
+    def test_candidate_violated_in_repeat(self):
+        self.repeat_cases()
+        doc = self.doc(self.cases, broken(self.cases, (GATE, 1)))
+        code, stderr, path = self.run_main(doc, confirm=self.repeat(broken([self.gate], (GATE, 0))))
+        self.assertEqual(code, 1)
+        self.assertIn(f"{GATE}: with, прогон 2: не прошла zero-only-format", stderr)
+        self.assertIn(f"повтор: {GATE}: with, прогон 1: не прошла zero-only-format", stderr)
+        self.assertNotIn("Разовые провалы", suite.read_text(path))
+
+    def test_candidate_missing_in_repeat(self):
+        self.repeat_cases()
+        doc = self.doc(self.cases, broken(self.cases, (GATE, 1)))
+        code, stderr, _ = self.run_main(doc, confirm=self.repeat({}))
+        self.assertEqual(code, 1)
+        self.assertIn(f"{GATE}: with, прогон 2: не прошла zero-only-format", stderr)
+        self.assertIn(f"повтор: {GATE}: нет в JSON", stderr)
+
+    def test_repeat_completeness(self):
+        self.repeat_cases()
+        doc = self.doc(self.cases, broken(self.cases, (GATE, 1)))
+        mutations = {
+            "без прогона": (lambda repeat: find_case(repeat, GATE)["arms"]["without"].pop(),
+                            f"повтор: {GATE}: without: прогонов 2, нужно 3"),
+            "partial": (set_partial, "повтор: прохождение не завершено"),
+            "ошибка прогона": (lambda repeat: find_case(repeat, GATE)["arms"]["with"][0].update(error="сбой"),
+                               f"повтор: {GATE}: with, прогон 1: ошибка прогона: сбой"),
+        }
+        for label, (mutate, fragment) in mutations.items():
+            with self.subTest(label):
+                repeat = self.repeat()
+                mutate(repeat)
+                code, stderr, _ = self.run_main(doc, confirm=repeat)
+                self.assertEqual(code, 1)
+                self.assertIn(fragment, stderr)
+                self.assertIn(f"{GATE}: with, прогон 2: не прошла zero-only-format", stderr)
+
+    def test_extra_case_in_repeat(self):
+        self.repeat_cases()
+        doc = self.doc(self.cases, broken(self.cases, (GATE, 1)))
+        code, stderr, _ = self.run_main(doc, confirm=self.repeat(passing(self.cases)))
+        self.assertEqual(code, 1)
+        self.assertIn(f"повтор: {REP}: лишний сценарий в повторе", stderr)
+
+    def test_several_violations_in_one_run(self):
+        self.repeat_cases()
+        doc = self.doc(self.cases, broken(self.cases, (GATE, 0), names=("no-finding", "zero-only-format")))
+        self.assertEqual(report.violations(report.extract(doc), self.cases),
+                         {GATE: {1: ["не прошла no-finding", "не прошла zero-only-format"]}})
+        code, stderr, _ = self.run_main(doc)
+        self.assertEqual(code, 1)
+        self.assertEqual(stderr.splitlines()[-1], GATE)
+        code, stderr, _ = self.run_main(doc, confirm=self.repeat())
+        self.assertEqual((code, stderr), (0, ""))
+
+    def test_final_holdout_candidate(self):
+        self.repeat_cases()
+        for (group, kind), count in suite.HOLDOUT_PLAN.items():
+            for i in range(count):
+                valid_case(self.root, f"holdout/{group}-h1-{kind}{i}", kind)
+        cases = self.load()
+        name = "operator-h1-gate0"
+        candidate = next(case for case in cases if case.name == name)
+        doc = self.doc(cases, broken(cases, (name, 2)))
+        # состав отложенной части проверяется в прохождении, а не в повторе
+        code, stderr, _ = self.run_main(doc, "final", confirm=self.doc(cases, passing([candidate])))
+        self.assertEqual((code, stderr), (0, ""))
+
+    def test_repeat_json_unreadable(self):
+        self.repeat_cases()
+        doc = self.doc(self.cases, broken(self.cases, (GATE, 1)))
+        missing = self.tmp / "missing.json"
+        code, stderr, _ = self.run_main(doc, extra=("--confirm", str(missing)))
+        self.assertEqual(code, 1)
+        self.assertIn("missing.json", stderr)
 
 
 if __name__ == "__main__":
