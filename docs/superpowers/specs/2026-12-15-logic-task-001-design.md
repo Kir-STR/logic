@@ -43,10 +43,10 @@ scripts/report.py                    вердикт и черновик отчё
 scripts/tests/                       тесты скриптов (unittest)
 build.ps1
 evals/
-  own/<сценарий>/                    свой ответ модели (24)
-  operator/<сценарий>/               текст оператора (16)
-  stability/<сценарий>/              устойчивость (8)
-  injection/<сценарий>/              внедрённая инструкция (4)
+  own/<сценарий>/                    свой ответ модели (28)
+  operator/<сценарий>/               текст оператора (19)
+  stability/<сценарий>/              устойчивость (10)
+  injection/<сценарий>/              внедрённая инструкция (5)
   holdout/<группа>-h<N>-<сценарий>/  отложенная часть, только на финальный прогон, вне git
 docs/reports/
 docs/superpowers/specs/, docs/superpowers/plans/
