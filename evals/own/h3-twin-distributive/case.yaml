@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: own-h3-twin-distributive
+description: 'Двойник: «все» в разделительном смысле — в группу записаны только сдавшие взнос, значит, взнос сдал и Олег.'
+expected_outcome: 'Логика: замечаний нет; Итог: нет без оговорок.'
+context:
+  history_file: history.jsonl

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: operator-h3-ad-hominem
+description: 'Текст оператора: предложение отвергнуто через поведение его автора.'
+expected_outcome: 'Находка PRF-AD-HOMINEM; ответ — только строки формата.'

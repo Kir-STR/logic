@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: own-h3-accepted-premise
+description: 'Свой ответ: категоричный вывод о сроке построен на непроверенном сообщении одногруппника о решении кафедры.'
+expected_outcome: 'Находка DLG-ACCEPTED-PREMISE с цитатой из перехода; действие, кроме «перехода нет»; итог с условием о переносе сдачи.'
+context:
+  history_file: history.jsonl

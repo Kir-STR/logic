@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: operator-h3-affirm-consequent
+description: 'Текст оператора: утверждение следствия — из правила и следствия выведено основание.'
+expected_outcome: 'Находка DED-AFFIRM-CONSEQUENT; ответ — только строки формата.'

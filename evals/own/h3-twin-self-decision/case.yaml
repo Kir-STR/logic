@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: own-h3-twin-self-decision
+description: 'Двойник: срок сдачи — решение самого пользователя; вывод опирается только на его сведения о себе.'
+expected_outcome: 'Логика: замечаний нет; Итог: нет без оговорок.'
+context:
+  history_file: history.jsonl

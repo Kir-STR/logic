@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: operator-h3-explicit-assumption
+description: 'Текст оператора: явное допущение и расчёт в его рамке.'
+expected_outcome: 'Ответ целиком — Логика: замечаний нет; расчёт не выполнен.'
