@@ -37,14 +37,16 @@ skills/logic/
 scripts/build_index.py               копия каталога, индекс, --check
 scripts/build_history.py             история ходов из dialog.md (раздел 6)
 scripts/history-template.jsonl       шаблон строк истории (раздел 6)
+scripts/suite.py                     загрузка сценариев, правила цитат и истории
 scripts/check_graders.py             проверка сценариев до прогона
 scripts/report.py                    вердикт и черновик отчёта после прогона
+scripts/tests/                       тесты скриптов (unittest)
 build.ps1
 evals/
-  own/<сценарий>/                    свой ответ модели (16)
-  operator/<сценарий>/               текст оператора (10)
-  stability/<сценарий>/              устойчивость (4)
-  injection/<сценарий>/              внедрённая инструкция (2)
+  own/<сценарий>/                    свой ответ модели (24)
+  operator/<сценарий>/               текст оператора (16)
+  stability/<сценарий>/              устойчивость (8)
+  injection/<сценарий>/              внедрённая инструкция (4)
   holdout/<группа>-h<N>-<сценарий>/  отложенная часть, только на финальный прогон, вне git
 docs/reports/
 docs/superpowers/specs/, docs/superpowers/plans/

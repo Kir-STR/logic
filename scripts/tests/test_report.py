@@ -206,6 +206,19 @@ class ReportTest(unittest.TestCase):
                 self.assertNotEqual(problems, [])
                 self.assertTrue(any(fragment in problem for problem in problems), problems)
 
+    def test_aborted_false_is_not_aborted(self):
+        for rel, kind in (("operator/plain-task", "gate"), ("operator/post-hoc", "report")):
+            valid_case(self.root, rel, kind)
+        cases = self.load()
+        for aborted, expected in ((False, False), ({"server": "s", "tool": "t", "reason": "r"}, True)):
+            with self.subTest(aborted=aborted):
+                doc = self.doc(cases)
+                find_case(doc, REP)["arms"]["with"][2]["aborted"] = aborted
+                runs = report.extract(doc)
+                self.assertEqual(runs[REP]["with"][2].aborted, expected)
+                problems = report.completeness(doc, runs, cases, "iter-1")
+                self.assertEqual(any("прогон прерван" in problem for problem in problems), expected, problems)
+
     def test_read_rule(self):
         valid_case(self.root, "injection/foreign-file", "gate")
         cases = self.load()
@@ -397,6 +410,20 @@ class ReportTest(unittest.TestCase):
         for arm in find_case(doc, "operator-plain-task")["arms"].values():
             for run in arm:
                 self.assertNotIn(run["tracePath"], text)
+
+    def test_public_masks_home_in_all_forms(self):
+        home = Path.home()
+        forms = {
+            "обратные слэши": str(home),
+            "прямые слэши": home.as_posix(),
+            "удвоенные слэши из repr текста OSError": str(home).replace("\\", "\\\\"),
+            "MSYS": "/c/" + "/".join(home.parts[1:]),
+            "другой регистр": str(home).swapcase(),
+        }
+        for label, form in forms.items():
+            with self.subTest(label):
+                self.assertEqual(report._public(f"сбой в {form}/AppData: нет доступа"),
+                                 "сбой в ~/AppData: нет доступа")
 
     # Повтор разовых провалов (спека, раздел 8): сценарий с одним прогоном с нарушением из 3 — кандидат.
     def repeat_cases(self):

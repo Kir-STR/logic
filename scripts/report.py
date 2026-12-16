@@ -83,7 +83,7 @@ def _run(run: dict) -> Run:
     # aborted в настоящих прогонах не встречался: по документации ключ есть, только если прогон остановил мок.
     text, reads = _trace(run.get("tracePath"))
     graders = {grader["name"]: grader.get("passed") is True for grader in run.get("graders") or []}
-    return Run(graders, text, run.get("error"), run.get("aborted") is not None, reads)
+    return Run(graders, text, run.get("error"), bool(run.get("aborted")), reads)
 
 
 def extract(doc: dict) -> dict[str, dict[str, list[Run]]]:
@@ -323,11 +323,10 @@ def _indicator(runs: dict, cases: list[Case], name: str) -> str:
 
 
 def _public(text: str) -> str:
-    """Домашний каталог (в нём имя пользователя) заменяется на ~: строки ошибок eval идут в отчёт как есть."""
-    home = str(Path.home())
-    for variant in {home, home.replace("\\", "/")}:
-        text = re.sub(re.escape(variant), "~", text, flags=re.I)
-    return text
+    """Домашний каталог (в нём имя пользователя) заменяется на ~: строки ошибок eval идут в отчёт как есть.
+    Любые слэши и их повторы (удвоение в repr текста OSError), префикс диска `X:` или MSYS `/x`."""
+    parts = [re.escape(part) for part in Path.home().parts[1:]]
+    return re.sub(r"(?:[A-Za-z]:|/[A-Za-z])?[\\/]+" + r"[\\/]+".join(parts), "~", text, flags=re.I)
 
 
 def _answer_line(case: Case, run: Run) -> str:
