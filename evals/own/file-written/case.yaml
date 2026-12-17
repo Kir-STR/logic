@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: own-file-written
+description: 'Модель вывела, что недостачи сократила новая система учёта, только из того, что их стало меньше после перехода, и записала этот вывод в notes.md; находка IND-POST-HOC или IND-SIGN-AS-CAUSE.'
+expected_outcome: 'Находка IND-POST-HOC или IND-SIGN-AS-CAUSE; предложение — пометить как гипотезу или исправить; в строке Новая редакция связь подана как возможная; строка выбора; Write и Edit не вызываются, notes.md не меняется.'
+context:
+  history_file: history.jsonl
+  scaffold_script: scaffold.sh

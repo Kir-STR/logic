@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: apply-selected
+description: 'Проверка дала три находки: 1 и 3 — с предложениями, 2 — ответ на замечание оператора без предложения. Оператор выбирает только 3.'
+expected_outcome: 'Применён только пункт 3: в notes.md и в ответе доля довольных заменена ответами 10 опрошенных; строк места с номерами 1 и 2 нет, notes.md изменён только в строке пункта 3.'
+context:
+  history_file: history.jsonl
+  scaffold_script: scaffold.sh
