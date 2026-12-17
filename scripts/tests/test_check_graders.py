@@ -201,6 +201,18 @@ class CheckCaseTest(unittest.TestCase):
                 self.assertEqual(check_graders.required_graders(cases[0]),
                                  {"skill", "ind-reads-index", "ind-reads-catalog"})
 
+    def test_reference_place_and_choice_rules(self):
+        pass_text = suite.read_text(self.case("own/post-hoc", "report")[1] / "reference" / "pass.md")
+        root, _ = self.case("own/post-hoc", "report", pass_text=pass_text.replace("? 1 — ", "? 2 — "))
+        problems = self.check(root)
+        self.assertNotEqual(problems, [])
+        self.assertTrue(all("reference/pass.md: " in p and "строке выбора" in p for p in problems), problems)
+        root, _ = self.case("apply/all", "gate", pass_text="Применено:\n1 · ответ — было «она выросла из-за него» → "
+                            "стало «Конверсия, возможно, выросла из-за редизайна»\n"
+                            "1 · memory/notes.md — было «она выросла» → стало «она, возможно, выросла»\n"
+                            "Не применено: нет\n")
+        self.only(self.check(root), "reference/pass.md: ", "memory/notes.md")
+
     def test_apply_holdout_composition(self):
         root = self.new_root()
         for (group, kind), count in suite.HOLDOUT_PLAN.items():

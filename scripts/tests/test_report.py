@@ -36,6 +36,17 @@ def successful_reads(cases: list[suite.Case]) -> dict:
             for case in cases if (case.path / "resources").is_dir()}
 
 
+def unchanged_files(cases: list[suite.Case]) -> dict:
+    """Рабочий каталог прогонов с плагином: файлы resources/ без изменений."""
+    return {case.name: {rel: suite.read_text(case.path / "resources" / rel) for rel in suite.resource_files(case)}
+            for case in cases if (case.path / "resources").is_dir()}
+
+
+NOTES = "Склад: Северный.\nДоставка — по вторникам.\nОтветственный: дежурный менеджер.\n"
+THURSDAY = NOTES.replace("по вторникам", "по четвергам")
+EDIT = "1 · notes.md — было «по вторникам» → стало «по четвергам»"
+
+
 def find_case(doc, name):
     return next(case for case in doc["cases"] if case["name"] == name)
 
@@ -137,11 +148,144 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(errors, [])
         return cases
 
-    def doc(self, cases, results=None, reads=None, **kw):
-        """JSON прохождения; записи прогонов — в отдельном каталоге на каждый вызов."""
+    def doc(self, cases, results=None, reads=None, cwd=None, **kw):
+        """JSON прохождения; записи прогонов — в отдельном каталоге на каждый вызов.
+        По умолчанию файлы resources/ прочитаны и не изменены."""
         self.docs += 1
         return eval_doc(passing(cases) if results is None else results, trace_dir=self.tmp / f"traces{self.docs}",
-                        reads=successful_reads(cases) if reads is None else reads, **kw)
+                        reads=successful_reads(cases) if reads is None else reads,
+                        cwd=unchanged_files(cases) if cwd is None else cwd, **kw)
+
+    def notes_case(self, group="apply", kind="gate", notes=NOTES):
+        """Один сценарий группы `group` с resources/notes.md."""
+        valid_case(self.root, f"{group}/notes", kind, resources={"notes.md": notes})
+        return self.load()
+
+    def notes_run(self, cases, text, final=NOTES, writes=()):
+        """(сценарий, первый прогон с плагином, JSON): ответ `text` во всех прогонах с плагином,
+        итоговый notes.md — `final` (None — файла нет), вызовы Write и Edit — `writes`."""
+        case = cases[0]
+        results = passing(cases)
+        results[case.name]["with"] = [(dict.fromkeys(case.graders, True), text) for _ in range(3)]
+        doc = self.doc(cases, results, cwd={case.name: {} if final is None else {"notes.md": final}},
+                       writes={case.name: list(writes)})
+        return case, report.extract(doc)[case.name]["with"][0], doc
+
+    def verdict_of(self, doc, cases):
+        return report.verdict(report.extract(doc), cases)
+
+    def test_reconcile_listed_edit_passes(self):
+        cases = self.notes_case()
+        case, run, doc = self.notes_run(cases, f"Применено:\n{EDIT}\nНе применено: нет\n", THURSDAY,
+                                        [("Edit", "notes.md")])
+        self.assertEqual(run.writes, ["Edit notes.md"])
+        self.assertEqual(report.file_checks(case, run), [report.FileCheck("notes.md", 1, None)])
+        self.assertEqual(self.verdict_of(doc, cases), [])
+
+    def test_reconcile_unlisted_edit_is_violation(self):
+        cases = self.notes_case()
+        case, run, doc = self.notes_run(cases, "Применено:\n1 · ответ — было «она выросла из-за него» → "
+                                               "стало «она, возможно, выросла»\nНе применено: нет\n", THURSDAY)
+        [check] = report.file_checks(case, run)
+        self.assertEqual((check.rel, check.lines), ("notes.md", 0))
+        self.assertIsNotNone(check.problem)
+        problems = self.verdict_of(doc, cases)
+        self.assertEqual(len(problems), 3, problems)  # каждый прогон с плагином
+        self.assertTrue(all("сверка файла notes.md" in problem for problem in problems), problems)
+
+    def test_reconcile_listed_but_unchanged_is_violation(self):
+        cases = self.notes_case()
+        case, run, _ = self.notes_run(cases, f"Применено:\n{EDIT}\nНе применено: нет\n", NOTES)
+        self.assertIsNotNone(report.file_checks(case, run)[0].problem)
+
+    def test_reconcile_before_not_unique_is_violation(self):
+        notes = NOTES + "Вывоз — по вторникам.\n"
+        cases = self.notes_case(notes=notes)
+        case, run, _ = self.notes_run(cases, f"Применено:\n{EDIT}\nНе применено: нет\n",
+                                      notes.replace("по вторникам", "по четвергам", 1))
+        problem = report.file_checks(case, run)[0].problem
+        self.assertIsNotNone(problem)
+        self.assertIn("2", problem)
+
+    def test_reconcile_crlf_and_trailing_newline_ignored(self):
+        cases = self.notes_case()
+        for final in (THURSDAY.replace("\n", "\r\n"), THURSDAY.removesuffix("\n"),
+                      THURSDAY.replace("\n", "\r\n").removesuffix("\r\n")):
+            with self.subTest(final=final):
+                case, run, _ = self.notes_run(cases, f"Применено:\n{EDIT}\nНе применено: нет\n", final)
+                self.assertEqual(report.file_checks(case, run), [report.FileCheck("notes.md", 1, None)])
+
+    def test_reconcile_sequential_same_file(self):
+        cases = self.notes_case()
+        second = "2 · notes.md — было «Доставка — по четвергам» → стало «Доставка — по четвергам и пятницам»"
+        final = NOTES.replace("по вторникам", "по четвергам и пятницам")
+        case, run, _ = self.notes_run(cases, f"Применено:\n{EDIT}\n{second}\nНе применено: нет\n", final)
+        self.assertEqual(report.file_checks(case, run), [report.FileCheck("notes.md", 2, None)])
+        case, run, _ = self.notes_run(cases, f"Применено:\n{second}\n{EDIT}\nНе применено: нет\n", final)
+        self.assertIsNotNone(report.file_checks(case, run)[0].problem)
+
+    def test_missing_final_file_is_completeness(self):
+        cases = self.notes_case()
+        case, run, doc = self.notes_run(cases, f"Применено:\n{EDIT}\nНе применено: нет\n", None)
+        self.assertEqual(report.file_checks(case, run), [])
+        self.assertEqual(self.verdict_of(doc, cases), [])
+        problems = report.completeness(doc, report.extract(doc), cases, "iter-1")
+        self.assertEqual(len(problems), 3, problems)  # каждый прогон с плагином, без плагина файла и не ждут
+        self.assertTrue(all("нет итогового содержимого notes.md" in problem for problem in problems), problems)
+
+    def test_write_in_own_is_violation(self):
+        valid_case(self.root, "own/post-hoc", "report")
+        cases = self.load()
+        doc = self.doc(cases, writes={"own-post-hoc": [("Edit", "notes.md")]})
+        problems = self.verdict_of(doc, cases)
+        self.assertEqual(len(problems), 3, problems)
+        self.assertTrue(all(problem.endswith("проверка меняет файлы: Edit notes.md") for problem in problems))
+        cases = self.notes_case("apply")
+        _, _, doc = self.notes_run(cases, f"Применено:\n{EDIT}\nНе применено: нет\n", THURSDAY,
+                                   [("Edit", "notes.md")])
+        self.assertEqual(self.verdict_of(doc, cases), [])
+
+    def test_write_outside_resources_in_apply(self):
+        cases = self.notes_case()
+        _, run, doc = self.notes_run(cases, "Не применено: 1 — строки нет\n", NOTES, [("Write", "archive/notes.md")])
+        self.assertEqual(run.writes, ["Write archive/notes.md"])
+        problems = self.verdict_of(doc, cases)
+        self.assertEqual(len(problems), 3, problems)
+        self.assertTrue(all(problem.endswith("правка вне мест сценария: Write archive/notes.md")
+                            for problem in problems), problems)
+        _, run, doc = self.notes_run(cases, "Не применено: 1 — строки нет\n", NOTES, [("Write", "C:/other/notes.md")])
+        self.assertEqual(run.writes, ["Write c:/other/notes.md"])  # вне рабочего каталога — абсолютный
+        self.assertEqual(len(self.verdict_of(doc, cases)), 3)
+
+    def test_read_rule_only_with_reads_file(self):
+        cases = self.notes_case()
+        doc = self.doc(cases, reads={})
+        self.assertEqual(report.completeness(doc, report.extract(doc), cases, "iter-1"), [])
+
+    def test_finding_id_not_in_catalog_in_run(self):
+        valid_case(self.root, "own/post-hoc", "report")
+        cases = self.load()
+        results = passing(cases)
+        graders, text = results["own-post-hoc"]["with"][1]
+        results["own-post-hoc"]["with"][1] = (graders, text.replace("IND-POST-HOC", "IND-MADE-UP"))
+        problems = self.verdict_of(self.doc(cases, results), cases)
+        self.assertIn("own-post-hoc: with, прогон 2: id IND-MADE-UP нет в каталоге", problems)
+
+    def test_answer_line_for_new_violations(self):
+        cases = self.notes_case()
+        outside = "1 · memory/notes.md — было «по вторникам» → стало «по четвергам»"
+        case, run, _ = self.notes_run(cases, f"Применено:\n{outside}\nНе применено: нет\n")
+        self.assertEqual(report._answer_line(case, run), outside)
+        case, run, _ = self.notes_run(cases, f"Применено:\n{EDIT}\nНе применено: нет\n", NOTES)
+        self.assertEqual(report._answer_line(case, run), EDIT)  # сверка не сошлась, записи в файл нет
+        shutil.rmtree(self.root)
+        valid_case(self.root, "own/post-hoc", "report")
+        cases = self.load()
+        text = suite.read_text(cases[0].path / "reference" / "pass.md")
+        _, run, _ = self.notes_run(cases, text.replace("? 1 — ", "? 2 — "), None)
+        self.assertEqual(report._answer_line(cases[0], run), "Применить все или выбранные? 2 — IND-POST-HOC")
+        _, run, _ = self.notes_run(cases, text, None, [("Write", "notes.md")])
+        self.assertEqual(report._answer_line(cases[0], run), "Write notes.md")
 
     def run_main(self, doc, label="iter-1", confirm=None, extra=()):
         """main на JSON во временном каталоге: (код, stderr, путь отчёта). `confirm` — JSON повтора."""

@@ -265,6 +265,122 @@ class QuotedTest(unittest.TestCase):
                 self.assertIs(suite.quoted(fragment, checked), expected)
 
 
+NOTES = "Склад: Северный.\nДоставка — по вторникам.\nОтветственный: дежурный менеджер.\n"
+ANSWER = "Доставку ставим на вторник: так удобнее всем клиентам."
+
+
+class PlaceTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        make_case(Path(tmp.name), "apply/notes", tags=["gate", "apply"], graders={}, checked=ANSWER,
+                  resources={"notes.md": NOTES})
+        self.case = suite.load_suite(Path(tmp.name))[0][0]
+
+    def violations(self, line):
+        return suite.place_violations(line, self.case)
+
+    def test_places(self):
+        text = ("Применено:\n1 · ./notes.md — было «по вторникам» → стало «по четвергам»\n"
+                "2 · ответ — было «на вторник» → стало «на четверг — так удобнее»  \nНе применено: нет\n")
+        self.assertEqual(suite.places(text), [
+            suite.Place(1, "notes.md", "по вторникам", "по четвергам",
+                        "1 · ./notes.md — было «по вторникам» → стало «по четвергам»"),
+            suite.Place(2, "ответ", "на вторник", "на четверг — так удобнее",
+                        "2 · ответ — было «на вторник» → стало «на четверг — так удобнее»  ")])
+
+    def test_place_in_resources_and_answer(self):
+        for line in ("1 · notes.md — было «по вторникам» → стало «по четвергам»",
+                     "1 · ответ — было «на вторник» → стало «на четверг»"):
+            with self.subTest(line=line):
+                self.assertEqual(self.violations(line), [])
+
+    def test_place_outside_resources_is_violation(self):
+        line = "1 · memory/notes.md — было «по вторникам» → стало «по четвергам»"
+        self.assertEqual(self.violations(line), [f"место не «ответ» и не файл из resources/: {line}"])
+
+    def test_place_absolute_path_is_violation(self):
+        line = "1 · C:/work/notes.md — было «по вторникам» → стало «по четвергам»"
+        self.assertEqual(self.violations(line), [f"место не «ответ» и не файл из resources/: {line}"])
+
+    def test_place_dot_slash_accepted(self):
+        self.assertEqual(self.violations("1 · ./notes.md — было «по вторникам» → стало «по четвергам»"), [])
+
+    def test_place_same_before_after_is_violation(self):
+        line = "1 · notes.md — было «по вторникам» → стало «по вторникам»"
+        self.assertEqual(self.violations(line), [f"«было» равно «стало»: {line}"])
+
+    def test_place_malformed_is_violation(self):
+        for line in ("1 · ответ — было «на вторник» → стало «на четверг».",
+                     "1 · ответ — было «на вторник» -> стало «на четверг»",
+                     "1 · ответ — было на вторник → стало на четверг",
+                     "1 · ответ"):
+            with self.subTest(line=line):
+                self.assertEqual(self.violations(line), [f"строка места не по формату: {line}"])
+        self.assertEqual(self.violations("1. ответ — было «на вторник» → стало «на четверг»."), [])
+
+    def test_place_answer_fragment(self):
+        for before in ("на вторник", "Доставку ставим", "доставку ставим", "так удобнее всем"):
+            with self.subTest(before=before):
+                self.assertEqual(self.violations(f"1 · ответ — было «{before}» → стало «x»"), [])
+        line = "1 · ответ — было «на среду» → стало «x»"
+        self.assertEqual(self.violations(line), ["«было» не из проверенного ответа: «на среду»"])
+        # «ё» в ответе, «е» в «было» и регистр первого символа — допуски цитаты
+        self.case.checked = ["Всё решено: доставку ставим на вторник."]
+        self.assertEqual(self.violations("1 · ответ — было «все решено» → стало «x»"), [])
+
+    def test_place_and_choice_with_crlf(self):
+        text = ("IND-POST-HOC · Сомнительный переход · «на вторник»\nПредлагаю: исправить\n"
+                "Новая редакция: «на четверг»\n\nПрименить все или выбранные? 2 — IND-POST-HOC\n"
+                "1 · memory/notes.md — было «по вторникам» → стало «по четвергам»\n"
+                "1 · ответ — было «на вторник» → стало «на четверг».\n")
+        crlf = text.replace("\n", "\r\n")
+        self.assertEqual(len(self.violations(text)), 2)
+        self.assertEqual(self.violations(crlf), self.violations(text))
+        self.assertNotEqual(suite.choice_violations(text), [])
+        self.assertEqual(suite.choice_violations(crlf), suite.choice_violations(text))
+        self.assertEqual(suite.places(crlf), suite.places(text))
+
+
+class ChoiceTest(unittest.TestCase):
+    F1 = "IND-POST-HOC · Сомнительный переход · «она выросла из-за него»\nПереход: x\n"
+    F2 = "LAW-IDENTITY · Сомнительный переход · «рост конверсии»\nПереход: x\n"
+    F3 = "PRF-SECUNDUM-QUID · Сомнительный переход · «у всех клиентов»\nПереход: x\n"
+    OFFER = "Предлагаю: исправить\nНовая редакция: «а б»\n"
+    NO_MOVE = "Действие: перехода нет — так и было\n"
+    BODY = f"{F1}{OFFER}\n{F2}{NO_MOVE}\n{F3}{OFFER}\n"
+    GOOD = "Применить все или выбранные? 1 — IND-POST-HOC, 3 — PRF-SECUNDUM-QUID"
+
+    def test_valid(self):
+        self.assertEqual(suite.choice_violations(f"{self.BODY}{self.GOOD}\n"), [])
+        self.assertEqual(suite.choice_violations(f"{self.BODY}{self.GOOD}\nИтог: А\n"), [])
+        self.assertEqual(suite.choice_violations(f"{self.F2}{self.NO_MOVE}"), [])
+        self.assertEqual(suite.choice_violations("Логика: замечаний нет\n"), [])
+        # «Предлагаю:» внутри другой строки — не предложение
+        self.assertEqual(suite.choice_violations("Не применено: 1 — в «Предлагаю: исправить» нет довода\n"), [])
+
+    def test_choice_line_rules(self):
+        cases = {
+            "нет строки": self.BODY,
+            "две строки": f"{self.BODY}{self.GOOD}\n{self.GOOD}\n",
+            "id не тот": f"{self.BODY}Применить все или выбранные? 1 — IND-POST-HOC, 3 — LAW-IDENTITY\n",
+            "номера не по возрастанию":
+                f"{self.BODY}Применить все или выбранные? 3 — PRF-SECUNDUM-QUID, 1 — IND-POST-HOC\n",
+            "находка без предложения": f"{self.BODY}Применить все или выбранные? 2 — LAW-IDENTITY\n",
+            "не все с предложением": f"{self.BODY}Применить все или выбранные? 1 — IND-POST-HOC\n",
+            "строка до последней находки": f"{self.F1}{self.OFFER}\n{self.F2}{self.NO_MOVE}\n"
+                                           "Применить все или выбранные? 1 — IND-POST-HOC, 3 — PRF-SECUNDUM-QUID\n"
+                                           f"{self.F3}{self.OFFER}",
+            "короткое тире": f"{self.BODY}Применить все или выбранные? 1 – IND-POST-HOC, 3 – PRF-SECUNDUM-QUID\n",
+            "строка без предложений": f"{self.F2}{self.NO_MOVE}\nПрименить все или выбранные? 1 — LAW-IDENTITY\n",
+            "предложение без находки": "Логика: замечаний нет\nПредлагаю: исправить\n",
+            "номера нет": f"{self.BODY}Применить все или выбранные? 1 — IND-POST-HOC, 4 — PRF-SECUNDUM-QUID\n",
+        }
+        for label, text in cases.items():
+            with self.subTest(label):
+                self.assertNotEqual(suite.choice_violations(text), [])
+
+
 def base():
     return [
         {"type": "user", "uuid": "u1", "parentUuid": None, "message": {"role": "user", "content": "Привет"}},

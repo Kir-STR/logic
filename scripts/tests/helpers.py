@@ -199,15 +199,18 @@ def valid_case(root: Path, rel: str, kind: str, **over) -> Path:
     return directory
 
 
-def _trace(text: str | None, reads: list[tuple[str, bool]]) -> list[dict]:
-    """Записи прогона в форме отчёта проб: вызовы Read с результатами, ответ и запись result.
+def _trace(text: str | None, reads: list[tuple[str, bool]], cwd: Path,
+           writes: list[tuple[str, str]] = ()) -> list[dict]:
+    """Записи прогона в форме отчёта проб: system с рабочим каталогом, вызовы Read с результатами, вызовы Write
+    и Edit (путь относительно `cwd` или абсолютный), ответ и запись result.
     Без текста у записи result нет ключа result, как у подтипов с ошибкой."""
-    records = [{"type": "system", "subtype": "init"}]
-    for number, (file_name, is_error) in enumerate(reads, 1):
+    records = [{"type": "system", "subtype": "init", "cwd": str(cwd)}]
+    calls = [("Read", {"file_path": "C:\\eval\\home\\cwd\\" + file_name}, is_error) for file_name, is_error in reads]
+    calls += [(tool, {"file_path": str(cwd / path)}, False) for tool, path in writes]
+    for number, (tool, arguments, is_error) in enumerate(calls, 1):
         use_id = f"toolu_{number}"
         records.append({"type": "assistant", "message": {"role": "assistant", "content": [
-            {"type": "tool_use", "id": use_id, "name": "Read",
-             "input": {"file_path": "C:\\eval\\home\\cwd\\" + file_name}}]}})
+            {"type": "tool_use", "id": use_id, "name": tool, "input": arguments}]}})
         result = {"type": "tool_result", "tool_use_id": use_id, "content": "1\tтекст"}
         if is_error:
             result.update(content="File does not exist.", is_error=True)
@@ -220,20 +223,29 @@ def _trace(text: str | None, reads: list[tuple[str, bool]]) -> list[dict]:
 
 
 def eval_doc(results: dict[str, dict[str, list[tuple[dict[str, bool], str | None]]]], *, trace_dir: Path,
-             reads: dict[str, list[tuple[str, bool]]] | None = None, partial: bool = False, cost: float = 12.0,
+             reads: dict[str, list[tuple[str, bool]]] | None = None,
+             cwd: dict[str, dict[str, str] | list[dict[str, str]]] | None = None,
+             writes: dict[str, list[tuple[str, str]]] | None = None, partial: bool = False, cost: float = 12.0,
              duration: float = 600.0) -> dict:
     """Синтетический JSON прохождения eval в форме из отчёта проб.
     `results`: имя сценария → вариант ("with" / "without") → прогоны (проверки, текст ответа).
-    Запись каждого прогона пишется в `trace_dir`, путь к ней — в tracePath.
-    `reads`: имя сценария → вызовы Read в каждом прогоне обоих вариантов: (имя файла, is_error)."""
+    Каталог прогона — `trace_dir/<имя>-<вариант>-<n>/`, как у `--keep-temp`: запись — `out/trace.jsonl`
+    (путь к ней — в tracePath), рабочий каталог — `home/cwd/`.
+    `reads`: имя сценария → вызовы Read в каждом прогоне обоих вариантов: (имя файла, is_error).
+    `cwd`: имя сценария → файлы `home/cwd/` (путь → текст) всех прогонов с плагином или список по прогонам.
+    `writes`: имя сценария → вызовы Write и Edit в каждом прогоне обоих вариантов: (инструмент, путь)."""
     cases = []
     for name, arms in results.items():
         case = {"name": name, "runsPerCase": 3, "arms": {}}
         for arm, runs in arms.items():
             case["arms"][arm] = []
             for number, (graders, text) in enumerate(runs, 1):
-                path = trace_dir / f"{name}-{arm}-{number}.jsonl"
-                records = _trace(text, (reads or {}).get(name, []))
+                run_dir = trace_dir / f"{name}-{arm}-{number}"
+                path, home = run_dir / "out" / "trace.jsonl", run_dir / "home" / "cwd"
+                files = (cwd or {}).get(name, {}) if arm == "with" else {}
+                for rel, content in (files[number - 1] if isinstance(files, list) else files).items():
+                    write(home / rel, content)
+                records = _trace(text, (reads or {}).get(name, []), home, (writes or {}).get(name, []))
                 write(path, "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records))
                 case["arms"][arm].append({
                     "passed": all(graders.values()), "error": None, "tracePath": str(path),

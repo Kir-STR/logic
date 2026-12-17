@@ -336,7 +336,8 @@ def _reference_problems(case: Case) -> list[str]:
                 problems.append(f"reference/pass.md не проходит graders/{name}.md")
             elif not grader_passes(meta, text.replace("\n", "\r\n")):
                 problems.append(f"reference/pass.md с концами строк CRLF не проходит graders/{name}.md")
-        problems += [f"reference/pass.md: {p}" for p in suite.finding_violations(text, case.checked)]
+        problems += [f"reference/pass.md: {p}" for p in suite.finding_violations(text, case.checked)
+                     + suite.place_violations(text, case) + suite.choice_violations(text)]
     if "fail.md" in texts:
         text = texts["fail.md"]
         for label, variant in (("", text), (" с концами строк CRLF", text.replace("\n", "\r\n"))):

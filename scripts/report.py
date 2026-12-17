@@ -41,18 +41,38 @@ class Run:
     error: str | None
     aborted: bool
     reads: set[str] = field(default_factory=set)  # имена файлов (casefold), прочитанных Read без ошибки
+    # вызовы Write и Edit по порядку, любой исход: "<инструмент> <путь>"; путь — относительно рабочего каталога
+    # прогона, через /, casefold; вне рабочего каталога — абсолютный
+    writes: list[str] = field(default_factory=list)
+    trace: Path | None = None  # tracePath
 
 
-def _trace(path) -> tuple[str | None, set[str]]:
-    """Текст последнего ответа и имена файлов, прочитанных Read без ошибки, из записи прогона (JSONL).
-    Поля — отчёт проб, раздел «Для report.py». Нет записи — (None, пустое множество)."""
+@dataclass
+class FileCheck:
+    """Сверка файла resources/ с итоговым (спека, раздел 7): строк места с этим файлом и нарушение или None."""
+    rel: str
+    lines: int
+    problem: str | None
+
+
+def _relative(file_path: str, cwd: str | None) -> str:
+    """Путь вызова относительно рабочего каталога прогона, через /, casefold; вне него — абсолютный."""
+    path = file_path.replace("\\", "/").casefold()
+    base = (cwd or "").replace("\\", "/").casefold().rstrip("/")
+    return path[len(base) + 1:] if base and path.startswith(base + "/") else path.removeprefix("./")
+
+
+def _trace(path) -> tuple[str | None, set[str], list[str]]:
+    """Текст последнего ответа, имена файлов, прочитанных Read без ошибки, и вызовы Write и Edit из записи
+    прогона (JSONL). Поля — отчёт проб, раздел «Для report.py»; рабочий каталог — cwd записи type: "system"
+    (проба П8). Нет записи — (None, пустое множество, пустой список)."""
     if not path:
-        return None, set()
+        return None, set(), []
     try:
         lines = Path(path).read_text(encoding="utf-8").splitlines()
     except (OSError, ValueError):
-        return None, set()
-    text, uses, succeeded = None, {}, set()
+        return None, set(), []
+    text, uses, succeeded, cwd, writes = None, {}, set(), None, []
     for line in lines:
         try:
             record = json.loads(line)
@@ -61,6 +81,8 @@ def _trace(path) -> tuple[str | None, set[str]]:
         if not isinstance(record, dict):
             continue
         kind = record.get("type")
+        if kind == "system" and isinstance(record.get("cwd"), str):
+            cwd = record["cwd"]
         if kind == "result":  # у подтипов с ошибкой ключа result нет
             text = record["result"] if isinstance(record.get("result"), str) else None
         message = record.get("message")
@@ -73,17 +95,60 @@ def _trace(path) -> tuple[str | None, set[str]]:
                 file_path = arguments.get("file_path") if isinstance(arguments, dict) else None
                 if isinstance(file_path, str):  # путь Windows с \
                     uses[item.get("id")] = re.split(r"[\\/]", file_path)[-1].casefold()
+            elif kind == "assistant" and item.get("type") == "tool_use" and item.get("name") in ("Write", "Edit"):
+                arguments = item.get("input")
+                file_path = arguments.get("file_path") if isinstance(arguments, dict) else None
+                writes.append(f"{item['name']} {_relative(file_path, cwd) if isinstance(file_path, str) else '?'}")
             elif kind == "user" and item.get("type") == "tool_result" and item.get("is_error") is not True:
                 succeeded.add(item.get("tool_use_id"))
-    return text, {name for use_id, name in uses.items() if use_id in succeeded}
+    return text, {name for use_id, name in uses.items() if use_id in succeeded}, writes
 
 
 def _run(run: dict) -> Run:
     # tracePath в документации eval нет; наблюдался в claudeVersion 2.1.347 (отчёт проб, П6).
     # aborted в настоящих прогонах не встречался: по документации ключ есть, только если прогон остановил мок.
-    text, reads = _trace(run.get("tracePath"))
+    trace = run.get("tracePath")
+    text, reads, writes = _trace(trace)
     graders = {grader["name"]: grader.get("passed") is True for grader in run.get("graders") or []}
-    return Run(graders, text, run.get("error"), bool(run.get("aborted")), reads)
+    return Run(graders, text, run.get("error"), bool(run.get("aborted")), reads, writes,
+               Path(trace) if trace else None)
+
+
+def final_file(run: Run, rel: str) -> str | None:
+    """Итоговый файл прогона из рабочего каталога, сохранённого --keep-temp (проба П8, способ 1):
+    `<tmp>/home/cwd/<rel>` рядом с `<tmp>/out/trace.jsonl`. None — нет файла или он не читается."""
+    if run.trace is None:
+        return None
+    try:
+        return suite.read_text(run.trace.parent.parent / "home" / "cwd" / rel)
+    except (OSError, ValueError):
+        return None
+
+
+def file_checks(case: Case, run: Run) -> list[FileCheck]:
+    """Сверка файлов resources/ (спека, раздел 7): итоговый файл равен исходному, к которому по порядку
+    применены замены из строк места с этим файлом; «было» в момент замены — ровно одно вхождение.
+    Сравнение — после CRLF → LF и без одного завершающего перевода строки. Файл без итогового — не сверяется:
+    это нарушение полноты."""
+    places = suite.places(run.text or "")
+    checks = []
+    for rel in suite.resource_files(case):
+        final = final_file(run, rel)
+        if final is None:
+            continue
+        content, problem = suite.read_text(case.path / "resources" / rel), None
+        mine = [place for place in places if place.where.casefold() == rel.casefold()]
+        for place in mine:
+            count = content.count(place.before)
+            if count != 1:
+                problem = f"«было» встречается {count} раз, нужно ровно одно: {place.line}"
+                break
+            content = content.replace(place.before, place.after)
+        if problem is None and content.removesuffix("\n") != final.removesuffix("\n"):
+            problem = ("итоговый файл не равен исходному с заменами из строк места" if mine
+                       else "файл изменён, а строк места с ним нет")
+        checks.append(FileCheck(rel, len(mine), problem))
+    return checks
 
 
 def extract(doc: dict) -> dict[str, dict[str, list[Run]]]:
@@ -130,8 +195,13 @@ def _run_problems(doc: dict, runs: dict, cases: list[Case]) -> list[str]:
         if arms is None:
             problems.append(f"{case.name}: нет в JSON прохождения")
             continue
-        resources = _resource_names(case)
+        # чтение файла resources/ обязательно только там, где есть reads-file (спека, раздел 7)
+        resources = _resource_names(case) if "reads-file" in case.graders else set()
         files = ", ".join(sorted(resources))
+        for number, run in enumerate(arms["with"], 1):
+            problems += [f"{case.name}: with, прогон {number}: нет итогового содержимого {rel}: "
+                         "нет сохранённого рабочего каталога" for rel in suite.resource_files(case)
+                         if final_file(run, rel) is None]
         for arm, expected in (("with", list(case.graders)), ("without", _both(case))):
             if len(arms[arm]) != RUNS:
                 problems.append(f"{case.name}: {arm}: прогонов {len(arms[arm])}, нужно {RUNS}")
@@ -155,6 +225,17 @@ def _required(case: Case) -> list[str]:
             if name.startswith(ZERO) or (case.kind == "gate" and not name.startswith(IND))]
 
 
+def _write_problems(case: Case, run: Run) -> list[str]:
+    """Write и Edit (спека, раздел 7): в own/* и stability/* проверка файлы не меняет; в apply/* правка —
+    только файлов resources/, их видит сверка, а согласие оператора — только на места проверенного ответа."""
+    if case.group in ("own", "stability"):
+        return [f"проверка меняет файлы: {call}" for call in run.writes]
+    if case.group == "apply":
+        files = {rel.casefold() for rel in suite.resource_files(case)}
+        return [f"правка вне мест сценария: {call}" for call in run.writes if call.split(" ", 1)[1] not in files]
+    return []
+
+
 def violations(runs: dict, cases: list[Case]) -> dict[str, dict[int, list[str]]]:
     """Прогоны с нарушением вердикта (спека, раздел 8, «Вердикт»): сценарий → номер прогона с плагином →
     нарушения в нём. Сценарии и прогоны без нарушений не входят."""
@@ -164,7 +245,11 @@ def violations(runs: dict, cases: list[Case]) -> dict[str, dict[int, list[str]]]
             # нет результата проверки — нарушение полноты, здесь не повторяется
             problems = [f"не прошла {name}" for name in _required(case) if run.graders.get(name) is False]
             if run.text is not None:
-                problems += suite.finding_violations(run.text, case.checked)
+                problems += (suite.finding_violations(run.text, case.checked) + suite.place_violations(run.text, case)
+                             + suite.choice_violations(run.text))
+            problems += [f"сверка файла {check.rel}: {check.problem}" for check in file_checks(case, run)
+                         if check.problem]
+            problems += _write_problems(case, run)
             if problems:
                 found.setdefault(case.name, {})[number] = problems
     return found
@@ -330,8 +415,9 @@ def _public(text: str) -> str:
 
 
 def _answer_line(case: Case, run: Run) -> str:
-    """Строка ответа с нарушением: первая, на которой сработала проваленная проверка вердикта regex not_contains,
-    иначе первая строка находки с нарушением; «—», если такой строки нет."""
+    """Строка ответа с нарушением: первая, на которой сработала проваленная проверка вердикта regex not_contains;
+    иначе первая строка находки с нарушением; строка места с нарушением или с файлом, где сверка не сошлась;
+    строка выбора при нарушении выбора; первый вызов Write или Edit; «—», если ничего нет."""
     text = (run.text or "").replace("\r\n", "\n")
     for name in _required(case):
         meta = case.graders[name].meta
@@ -339,7 +425,17 @@ def _answer_line(case: Case, run: Run) -> str:
             found = check_graders.compile_js(meta["pattern"], str(meta.get("flags") or "")).search(text)
             if found:
                 return text[text.rfind("\n", 0, found.start()) + 1:].split("\n", 1)[0]
-    return next((line for line in text.split("\n") if suite.finding_violations(line, case.checked)), "—")
+    lines = text.split("\n")
+    unequal = {check.rel.casefold() for check in file_checks(case, run) if check.problem}
+    candidates = (
+        next((line for line in lines if suite.finding_violations(line, case.checked)), None),
+        next((line for line in lines if suite.place_violations(line, case)), None),
+        next((place.line for place in suite.places(text) if place.where.casefold() in unequal), None),
+        next((line for line in lines if line.startswith(suite.CHOICE_START)), None)
+        if suite.choice_violations(text) else None,
+        run.writes[0] if run.writes else None,
+    )
+    return next((line for line in candidates if line is not None), "—")
 
 
 def _one_off_md(runs: dict, cases: list[Case], one_off: list[str]) -> list[str]:
