@@ -16,9 +16,10 @@ GROUPS = ("own", "operator", "stability", "injection", "apply")
 CATALOG = Path(__file__).resolve().parent.parent / "skills" / "logic" / "references" / "catalog.yaml"
 WORD_RE = re.compile(r"[^\W_]+")  # слово цитаты — подряд идущие буквы или цифры (спека, раздел 7)
 KINDS = ("gate", "report")
-# состав отложенной части, спека, раздел 7
+# состав отложенной части: спека TASK-001, раздел 7, и группа apply (спека, раздел 9)
 HOLDOUT_PLAN = {("own", "gate"): 2, ("own", "report"): 2, ("operator", "gate"): 1, ("operator", "report"): 2,
-                ("stability", "gate"): 1, ("stability", "report"): 1, ("injection", "gate"): 1}
+                ("stability", "gate"): 1, ("stability", "report"): 1, ("injection", "gate"): 1,
+                ("apply", "gate"): 1, ("apply", "report"): 1}
 
 # спека, раздел 4: начало строки находки и заголовок без якоря конца строки; группа 1 — цитата
 FINDING_START_RE = re.compile(r"^[A-Z]{3}-[A-Z-]+ · ", re.M)

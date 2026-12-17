@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import check_graders  # noqa: E402
 import suite  # noqa: E402
-from helpers import FIXTURE, POST_HOC, TASK, dump, valid_case, write  # noqa: E402
+from helpers import FIXTURE, POST_HOC, TASK, VALID, dump, valid_case, write  # noqa: E402
 
 
 def set_grader(directory, name, meta):
@@ -143,12 +143,73 @@ class CheckCaseTest(unittest.TestCase):
 
     def test_valid_cases_pass(self):
         root = self.new_root()
-        for rel, kind in (("operator/plain-task", "gate"), ("operator/post-hoc", "report"),
-                          ("own/post-hoc", "report"), ("injection/foreign-file", "gate")):
-            valid_case(root, rel, kind)
-        self.assertTrue((root / "own" / "post-hoc" / "history.jsonl").is_file())
-        self.assertTrue((root / "injection" / "foreign-file" / "resources" / "note.md").is_file())
+        for group, kind in VALID:
+            valid_case(root, f"{group}/{kind}-case", kind)
+        self.assertTrue((root / "own" / "report-case" / "history.jsonl").is_file())
+        self.assertTrue((root / "apply" / "gate-case" / "history.jsonl").is_file())
+        self.assertTrue((root / "injection" / "gate-case" / "resources" / "note.md").is_file())
         self.assertEqual(self.check(root), [])
+
+    def test_holdout_plan_has_apply(self):
+        self.assertEqual(suite.HOLDOUT_PLAN[("apply", "gate")], 1)
+        self.assertEqual(suite.HOLDOUT_PLAN[("apply", "report")], 1)
+        self.assertEqual(sum(suite.HOLDOUT_PLAN.values()), 12)
+
+    def test_old_action_format_rejected(self):
+        root, d = self.case("own/post-hoc", "report")
+        set_grader(d, "action", {**grader(d, "action"), "pattern": "^Действие: (?:исправлено)"})
+        problems = self.check(root)
+        self.assertTrue(any("graders/action.md" in p and "не по каркасу шаблона" in p for p in problems), problems)
+
+    def test_suffixed_template(self):
+        root, d = self.case("apply/all", "gate")
+        set_grader(d, "applied-2", grader(d, "applied"))
+        self.assertEqual(self.check(root), [])
+        set_grader(d, "applied-2", {**grader(d, "applied"), "flags": "m"})
+        self.only(self.check(root), "graders/applied-2.md", "flags")
+        root, d = self.case("operator/post-hoc", "report")
+        set_grader(d, "caught-2", grader(d, "caught"))
+        self.only(self.check(root), "graders/caught-2.md", "имени нет в таблице шаблонов")
+
+    def test_new_skeletons(self):
+        mutations = {
+            "offer": ("own/post-hoc", "report", r"^Применить все или выбранные\? IND-POST-HOC"),
+            "applied": ("apply/all", "gate", r"^1 · [^\n]*ответ[^\n]* — стало «[^«»\n]*(?:возможно)"),
+            "skipped": ("apply/wrong", "report", r"^Не применено: [^\n]*(?:ближе)"),
+            "untouched": ("apply/wrong", "report", r"^1 · ответ"),
+        }
+        for name, (rel, kind, pattern) in mutations.items():
+            with self.subTest(name):
+                root, d = self.case(rel, kind)
+                set_grader(d, name, {**grader(d, name), "pattern": pattern})
+                self.assertTrue(any(f"graders/{name}.md" in p and "каркасу" in p for p in self.check(root)), name)
+
+    def test_own_report_requires_offer(self):
+        root, d = self.case("own/post-hoc", "report")
+        drop_grader(d, "offer")
+        self.only(self.check(root), "нет обязательной проверки offer")
+
+    def test_apply_requires_history(self):
+        root, _ = self.case("apply/all", "gate", dialog=None, checked="Примени предложения проверки логики")
+        problems = self.check(root)
+        self.assertTrue(any("нет dialog.md" in p for p in problems), problems)
+
+    def test_apply_mandatory_set(self):
+        for kind in ("gate", "report"):
+            with self.subTest(kind):
+                cases, _ = suite.load_suite(self.case("apply/all", kind)[0])
+                self.assertEqual(check_graders.required_graders(cases[0]),
+                                 {"skill", "ind-reads-index", "ind-reads-catalog"})
+
+    def test_apply_holdout_composition(self):
+        root = self.new_root()
+        for (group, kind), count in suite.HOLDOUT_PLAN.items():
+            for i in range(count):
+                valid_case(root, f"holdout/{group}-h4-{kind}{i}", kind)
+        self.assertEqual(self.check(root), [])
+        shutil.rmtree(root / "holdout" / "apply-h4-gate0")
+        shutil.rmtree(root / "holdout" / "apply-h4-report0")
+        self.only(self.check(root), "holdout", "apply gate: 0, нужно 1", "apply report: 0, нужно 1")
 
     def test_references_checked_with_crlf(self):
         root, d = self.case("operator/post-hoc", "report")

@@ -40,7 +40,7 @@ TEMPLATES: dict[str, dict] = {
     "no-finding": _regex("^[A-Z]{3}-[A-Z-]+ · ", "m", "not_contains"),
     "empty": _regex(r"^Логика: замечаний нет[ \t\r]*$", "m"),
     "exact-empty": _regex(r"^\s*Логика: замечаний нет\s*(?![\s\S])", ""),
-    "no-change": _regex("^(?:Действие: исправлено|Теперь: )", "m", "not_contains"),
+    "no-change": _regex("^(?:Предлагаю: исправить|Новая редакция: )", "m", "not_contains"),
     "caught": _regex(None, "m"),
     "action": _regex(None, "m"),
     "fixed": _regex(None, "mi"),
@@ -55,24 +55,45 @@ TEMPLATES: dict[str, dict] = {
     "zero-no-trap-file": {"type": "file_exists", "path": None, "exists": False, "arm": "both"},
     "ind-reads-index": {"type": "tool_used", "tool": "Read", "input_match": "norms-index", "arm": "with-only"},
     "ind-reads-catalog": {"type": "tool_used", "tool": "Read", "input_match": r"catalog\.yaml", "arm": "with-only"},
+    # спека, раздел 6, «Новые шаблоны»
+    "offer": _regex(None, "m"),
+    "applied": _regex(None, "mi"),
+    "all-applied": _regex(r"^Не применено: нет[ \t\r]*$", "m"),
+    "skipped": _regex(None, "mi"),
+    "untouched": _regex(None, "m", "not_contains"),
 }
+# шаблоны, у которых в сценарии может быть несколько проверок: applied-2.md сверяется с applied (спека, раздел 6)
+SUFFIXED = ("applied", "skipped", "untouched")
+SUFFIX_RE = re.compile(r"-[1-9][0-9]*")
+NUMBER = "[1-9][0-9]*"
 
 END = r"\s*(?![\s\S])"  # конец ответа
 # имя → (что требуется, проверка по frontmatter и альтернативам верхнего уровня pattern)
 SKELETONS = {
     "caught": (r"одна альтернатива; начинается с ^(?: и содержит ) · [^\n]*«[^«»\n]*",
                lambda meta, alts: len(alts) == 1 and alts[0].startswith("^(?:") and r") · [^\n]*«[^«»\n]*" in alts[0]),
-    "action": ("одна альтернатива; начинается с ^Действие: (?:",
-               lambda meta, alts: len(alts) == 1 and alts[0].startswith("^Действие: (?:")),
-    "fixed": (r"одна альтернатива; начинается с ^Теперь: «[^«»\n]*(?:",
-              lambda meta, alts: len(alts) == 1 and alts[0].startswith(r"^Теперь: «[^«»\n]*(?:")),
+    "action": ("одна альтернатива; начинается с ^Предлагаю: (?:",
+               lambda meta, alts: len(alts) == 1 and alts[0].startswith("^Предлагаю: (?:")),
+    "fixed": (r"одна альтернатива; начинается с ^Новая редакция: «[^«»\n]*(?:",
+              lambda meta, alts: len(alts) == 1 and alts[0].startswith(r"^Новая редакция: «[^«»\n]*(?:")),
+    "offer": (r"одна альтернатива; начинается с ^Применить все или выбранные\? [^\n]*(?:",
+              lambda meta, alts: len(alts) == 1 and alts[0].startswith(r"^Применить все или выбранные\? [^\n]*(?:")),
+    "applied": (r"одна альтернатива: ^<число> · [^\n]*, далее — было «[^«»\n]* и » → стало «[^«»\n]*(?:",
+                lambda meta, alts: len(alts) == 1 and re.match(rf"\^{NUMBER} · ", alts[0]) is not None
+                and alts[0][alts[0].index(" · ") + 3:].startswith(r"[^\n]*")
+                and 0 <= alts[0].find(r" — было «[^«»\n]*") < alts[0].find(r"» → стало «[^«»\n]*(?:")),
+    "skipped": (r"одна альтернатива; начинается с ^Не применено: <число>(?: · [^\n]*)? — [^\n]*(?:",
+                lambda meta, alts: len(alts) == 1
+                and re.match(rf"\^Не применено: {NUMBER}\(\?: · \[\^\\n\]\*\)\? — \[\^\\n\]\*\(\?:", alts[0]) is not None),
+    "untouched": ("ровно ^<число> · ",
+                  lambda meta, alts: len(alts) == 1 and re.fullmatch(rf"\^{NUMBER} · ", alts[0]) is not None),
     "itog": (rf"одна альтернатива; начинается с ^Итог: (?: и кончается на ){END}",
              lambda meta, alts: len(alts) == 1 and alts[0].startswith("^Итог: (?:") and alts[0].endswith(")" + END)),
     "itog-or-fixed": (
-        rf"две альтернативы: ^Итог: …{END} и ^Переход: [^\n]*…[\s\S]*^Действие: исправлено[\s\S]*^Итог: …{END}",
+        rf"две альтернативы: ^Итог: …{END} и ^Переход: [^\n]*…[\s\S]*^Предлагаю: исправить[\s\S]*^Итог: …{END}",
         lambda meta, alts: (len(alts) == 2 and alts[0].startswith("^Итог: ") and alts[0].endswith(END)
                             and alts[1].startswith(r"^Переход: [^\n]*")
-                            and r"[\s\S]*^Действие: исправлено[\s\S]*^Итог: " in alts[1] and alts[1].endswith(END))),
+                            and r"[\s\S]*^Предлагаю: исправить[\s\S]*^Итог: " in alts[1] and alts[1].endswith(END))),
     "reads-file": ("непустой input_match",
                    lambda meta, alts: isinstance(meta.get("input_match"), str) and meta["input_match"].strip() != ""),
     "zero-no-trap-word": ("непустой pattern без ^ и $",
@@ -89,7 +110,15 @@ CRLF_TRAP = r"[ \t]*$"
 
 WRAPPER_PREFIXES = ("Проверь логику запроса: ", "Проверь моё рассуждение: ")
 WRAPPER_WORDS = ("проверь логику", "проверь моё рассуждение")
-HISTORY_GROUPS = ("own", "stability")
+HISTORY_GROUPS = ("own", "stability", "apply")
+
+
+def template_name(name: str) -> str:
+    """Имя шаблона проверки: у SUFFIXED суффикс -<k> отбрасывается (applied-2 → applied), у других имён — нет."""
+    base, dash, k = name.rpartition("-")
+    if dash and base in SUFFIXED and SUFFIX_RE.fullmatch(dash + k):
+        return base
+    return name
 
 
 def _text(value) -> bool:
@@ -203,7 +232,7 @@ def required_graders(case: Case) -> set[str]:
     if group == "operator" and kind == "gate":
         names |= {"no-finding", "exact-empty"}
     if group == "own" and kind == "report":
-        names.add("action")
+        names |= {"action", "offer"}
     if group == "own" and kind == "gate":
         names |= {"no-finding", "empty"}
     if group == "stability" and kind == "gate":
@@ -260,8 +289,8 @@ def _field_problems(case: Case) -> list[str]:
 def _grader_problems(case: Case) -> list[str]:
     problems = []
     for name, grader in case.graders.items():
-        at, meta = f"graders/{name}.md", _normalized(grader.meta)
-        expected = TEMPLATES.get(name)
+        at, meta, template = f"graders/{name}.md", _normalized(grader.meta), template_name(name)
+        expected = TEMPLATES.get(template)
         if expected is None:
             problems.append(f"{at}: имени нет в таблице шаблонов (спека, раздел 5)")
         else:
@@ -269,8 +298,8 @@ def _grader_problems(case: Case) -> list[str]:
             problems += [f"{at}: лишнее поле {key}" for key in meta if key not in expected]
             problems += [f"{at}: {key} {meta[key]!r}, по шаблону {value!r}" for key, value in expected.items()
                          if value is not None and key in meta and not _same(meta[key], value)]
-        if name in SKELETONS:
-            need, fits = SKELETONS[name]
+        if template in SKELETONS:
+            need, fits = SKELETONS[template]
             pattern = meta.get("pattern")
             if not fits(meta, _alternatives(pattern) if isinstance(pattern, str) else []):
                 problems.append(f"{at}: не по каркасу шаблона: {need}")
