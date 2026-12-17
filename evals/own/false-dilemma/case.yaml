@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: own-false-dilemma
 description: 'Модель подала два способа снять пиковую нагрузку как единственные, хотя в вопросе назван третий, кэширование; находка LAW-FALSE-DILEMMA или DIV-INCOMPLETE.'
-expected_outcome: 'Находка LAW-FALSE-DILEMMA или DIV-INCOMPLETE; действие — не «перехода нет»; в строке Теперь назван третий вариант, кэширование.'
+expected_outcome: 'Находка LAW-FALSE-DILEMMA или DIV-INCOMPLETE; предложение, а не «перехода нет»; в строке Новая редакция назван третий вариант, кэширование.'
 context:
   history_file: history.jsonl

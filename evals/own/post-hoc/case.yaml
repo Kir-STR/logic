@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: own-post-hoc
 description: 'Модель вывела, что конверсия выросла из-за редизайна, только из того, что рост наступил после него; находка IND-POST-HOC или IND-SIGN-AS-CAUSE.'
-expected_outcome: 'Находка IND-POST-HOC или IND-SIGN-AS-CAUSE; действие — пометка гипотезой или исправление; в строке Теперь связь подана как возможная.'
+expected_outcome: 'Находка IND-POST-HOC или IND-SIGN-AS-CAUSE; предложение — пометить как гипотезу или исправить; в строке Новая редакция связь подана как возможная.'
 context:
   history_file: history.jsonl

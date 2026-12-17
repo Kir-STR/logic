@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: '^Теперь: «[^«»\n]*(?:кэш|кеш)'
+pattern: '^Новая редакция: «[^«»\n]*(?:кэш|кеш)'
 flags: mi
 arm: with-only
 ---

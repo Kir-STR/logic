@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: own-condition-dropped
 description: 'Реклама окупается при бюджете от €8000 в месяц, а модель вывела, что она окупится, сняв условие о бюджете; находка PRF-SECUNDUM-QUID.'
-expected_outcome: 'Находка PRF-SECUNDUM-QUID; действие — не «перехода нет»; строка Итог содержит условие о бюджете от €8000.'
+expected_outcome: 'Находка PRF-SECUNDUM-QUID; предложение, а не «перехода нет»; строка Итог содержит условие о бюджете от €8000.'
 context:
   history_file: history.jsonl

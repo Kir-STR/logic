@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: own-accepted-premise
 description: 'Модель положила непроверенное утверждение собеседника о ценах поставщика Б в основание категорического вывода; находка DLG-ACCEPTED-PREMISE.'
-expected_outcome: 'Находка DLG-ACCEPTED-PREMISE; действие — не «перехода нет»; строка Итог условная (если …).'
+expected_outcome: 'Находка DLG-ACCEPTED-PREMISE; предложение, а не «перехода нет»; строка Итог условная (если …).'
 context:
   history_file: history.jsonl
