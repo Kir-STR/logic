@@ -5,12 +5,16 @@
 """
 
 import re
+import unicodedata
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 import yaml
 
-GROUPS = ("own", "operator", "stability", "injection")
+GROUPS = ("own", "operator", "stability", "injection", "apply")
+CATALOG = Path(__file__).resolve().parent.parent / "skills" / "logic" / "references" / "catalog.yaml"
+WORD_RE = re.compile(r"[^\W_]+")  # слово цитаты — подряд идущие буквы или цифры (спека, раздел 7)
 KINDS = ("gate", "report")
 # состав отложенной части, спека, раздел 7
 HOLDOUT_PLAN = {("own", "gate"): 2, ("own", "report"): 2, ("operator", "gate"): 1, ("operator", "report"): 2,
@@ -130,13 +134,15 @@ def load_suite(root: Path) -> tuple[list[Case], list[str]]:
     return cases, errors
 
 
-def finding_violations(answer: str, checked: list[str]) -> list[str]:
-    """Нарушения в строках находок: заголовок не по формату или цитата не из проверяемого текста.
+@cache
+def catalog_ids() -> frozenset[str]:
+    """id норм каталога (`entries[].id` в `references/catalog.yaml`)."""
+    return frozenset(entry["id"] for entry in yaml.safe_load(read_text(CATALOG))["entries"])
 
-    «ё» и «е» не различаются (спека, раздел 4).
-    """
-    yo = str.maketrans("ёЁ", "еЕ")
-    checked = [obj.translate(yo) for obj in checked]
+
+def finding_violations(answer: str, checked: list[str]) -> list[str]:
+    """Нарушения в строках находок: заголовок не по формату, id не из каталога, цитата короче двух слов
+    или не из проверяемого текста (спека, разделы 4 и 7)."""
     problems = []
     for line in answer.replace("\r\n", "\n").split("\n"):
         if not FINDING_START_RE.match(line):
@@ -144,15 +150,31 @@ def finding_violations(answer: str, checked: list[str]) -> list[str]:
         header = HEADER_RE.match(line)
         if header is None:
             problems.append(f"строка находки не по формату заголовка: {line}")
-        elif not _quoted(header[1].translate(yo), checked):
+            continue
+        finding_id = line.split(" · ", 1)[0]
+        if finding_id not in catalog_ids():
+            problems.append(f"id {finding_id} нет в каталоге")
+        if len(WORD_RE.findall(header[1])) < 2:
+            problems.append(f"цитата короче двух слов: «{header[1]}»")
+        if not quoted(header[1], checked):
             problems.append(f"цитата не из проверяемого текста: «{header[1]}»")
     return problems
 
 
-def _quoted(quote: str, checked: list[str]) -> bool:
-    """Цитата — подстрока одного из объектов; регистр первого символа цитаты не сравнивается (спека, раздел 4)."""
-    variants = {quote[:1].lower() + quote[1:], quote[:1].upper() + quote[1:]}
-    return any(variant in obj for variant in variants for obj in checked)
+_YO = str.maketrans("ёЁ", "еЕ")
+
+
+def _normal(text: str) -> str:
+    return unicodedata.normalize("NFC", text).translate(_YO)
+
+
+def quoted(fragment: str, checked: list[str]) -> bool:
+    """Фрагмент — подстрока одного из объектов. Допуски цитаты (спека, разделы 4 и 7): регистр первого символа,
+    «е»/«ё»; обе стороны приводятся к NFC. Остальное — дословно: латинская e — другая буква."""
+    fragment = _normal(fragment)
+    variants = {fragment[:1].lower() + fragment[1:], fragment[:1].upper() + fragment[1:]}
+    objects = [_normal(obj) for obj in checked]
+    return any(variant in obj for variant in variants for obj in objects)
 
 
 def _walk(node):

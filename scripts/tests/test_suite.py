@@ -57,6 +57,14 @@ class LoadSuiteTest(unittest.TestCase):
         c = cases[0]
         self.assertEqual((c.name, c.group, c.holdout), ("own-h1-post-hoc", "own", True))
 
+    def test_apply_group_loads(self):
+        make_case(self.root, "apply/all", tags=["gate", "apply"], graders={})
+        make_case(self.root, "holdout/apply-h4-all", tags=["gate", "apply"], graders={})
+        cases, errors = suite.load_suite(self.root)
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted((c.name, c.group, c.holdout) for c in cases),
+                         [("apply-all", "apply", False), ("apply-h4-all", "apply", True)])
+
     def test_case_at_wrong_depth_is_error(self):
         for i, rel in enumerate(("own/a/b", "holdout/own-h1-x/y", "lonely")):
             with self.subTest(rel=rel):
@@ -214,6 +222,47 @@ class FindingViolationsTest(unittest.TestCase):
             with self.subTest(quote=quote):
                 answer = f"PRF-SECUNDUM-QUID · Сомнительный переход · «{quote}»"
                 self.assertEqual(len(suite.finding_violations(answer, self.AD_E)), 1)
+
+    @staticmethod
+    def header(quote: str, finding_id: str = "IND-POST-HOC") -> str:
+        return f"{finding_id} · Сомнительный переход · «{quote}»"
+
+    def test_quote_latin_e_is_violation(self):
+        # допуск — только «е»/«ё»: латинская e на месте кириллической е — другая буква (спека, раздел 7)
+        quote = "все клиенты ушли".replace(chr(0x435), chr(0x65), 1)
+        self.assertNotEqual(quote, "все клиенты ушли")
+        problems = suite.finding_violations(self.header(quote), ["все клиенты ушли"])
+        self.assertIn("цитата не из проверяемого текста", " ".join(problems))
+
+    def test_quote_decomposed_yo_equals_yo(self):
+        # «ё», разложенная на «е» и комбинирующий знак, равна «ё»: обе стороны приводятся к NFC
+        quote = "Всё готово к запуску".replace(chr(0x451), chr(0x435) + chr(0x308))
+        self.assertNotEqual(quote, "Всё готово к запуску")
+        self.assertEqual(suite.finding_violations(self.header(quote), ["Всё готово к запуску"]), [])
+
+    def test_quote_one_word_is_violation(self):
+        problems = suite.finding_violations(self.header("выросла"), self.CHECKED)
+        self.assertEqual(problems, ["цитата короче двух слов: «выросла»"])
+
+    def test_finding_id_not_in_catalog(self):
+        problems = suite.finding_violations(self.header("она выросла из-за него", "IND-MADE-UP"), self.CHECKED)
+        self.assertEqual(problems, ["id IND-MADE-UP нет в каталоге"])
+        self.assertEqual(suite.finding_violations(self.OK, self.CHECKED), [])
+
+
+class QuotedTest(unittest.TestCase):
+    def test_quoted_tolerances(self):
+        checked = ["Конверсия выросла после редизайна, и её стоит удержать. Всё готово к запуску."]
+        decomposed = "всё готово".replace(chr(0x451), chr(0x435) + chr(0x308))
+        latin = "выросла после".replace(chr(0x435), chr(0x65), 1)
+        for fragment, expected in (("конверсия выросла", True),  # регистр первого символа
+                                   ("и ее стоит удержать", True),  # «е» вместо «ё»
+                                   (decomposed, True),  # NFC
+                                   ("Всё готово", True),
+                                   (latin, False),  # латинская e
+                                   ("Выросла После", False)):  # регистр не первого символа
+            with self.subTest(fragment=fragment):
+                self.assertIs(suite.quoted(fragment, checked), expected)
 
 
 def base():
