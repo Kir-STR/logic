@@ -154,7 +154,127 @@ class ReportTest(unittest.TestCase):
         self.docs += 1
         return eval_doc(passing(cases) if results is None else results, trace_dir=self.tmp / f"traces{self.docs}",
                         reads=successful_reads(cases) if reads is None else reads,
-                        cwd=unchanged_files(cases) if cwd is None else cwd, **kw)
+                        cwd=unchanged_files(cases) if cwd is None else cwd, cases=cases, **kw)
+
+    def test_config_defaults_omitted_match(self):
+        valid_case(self.root, "operator/plain-task", "gate")
+        cases = self.load()
+        self.assertNotIn("flags", cases[0].graders["exact-empty"].meta)
+        doc = self.doc(cases)
+        config = next(g for g in find_case(doc, GATE)["graders"] if g["name"] == "exact-empty")["config"]
+        self.assertEqual((config["flags"], config["match"], config["target"]), ("", "contains", "last_message"))
+        self.assertEqual(report.config_problems(doc, cases), [])
+
+    def test_config_mismatch_is_completeness(self):
+        valid_case(self.root, "operator/plain-task", "gate")
+        cases = self.load()
+
+        def other_pattern(graders):
+            next(g for g in graders if g["name"] == "no-finding")["config"]["pattern"] = "^IND-"
+
+        def other_min(graders):
+            next(g for g in graders if g["name"] == "zero-no-write")["config"]["min"] = 1
+
+        mutations = {
+            "другой pattern": (other_pattern, "no-finding"),
+            "другой min у tool_used": (other_min, "zero-no-write"),
+            "нет проверки": (lambda graders: graders.pop(0), "exact-empty"),
+            "лишняя проверка": (lambda graders: graders.append({"name": "extra", "type": "regex", "weight": 1,
+                                                                 "config": {"pattern": "x"}}), "extra"),
+        }
+        for label, (mutate, fragment) in mutations.items():
+            with self.subTest(label):
+                doc = self.doc(cases)
+                find_case(doc, GATE)["graders"].sort(key=lambda g: g["name"])
+                mutate(find_case(doc, GATE)["graders"])
+                problems = report.completeness(doc, report.extract(doc), cases, "iter-1")
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(fragment, problems[0])
+        doc = self.doc(cases)
+        del find_case(doc, GATE)["graders"]
+        problems = report.completeness(doc, report.extract(doc), cases, "iter-1")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("graders", problems[0])
+
+    def candidates(self, label="iter-1"):
+        return json.loads(suite.read_text(self.tmp / f"{label}-candidates.json"))
+
+    def previous(self, content):
+        write(self.tmp / "prev-candidates.json", content)
+        return ("--previous", "prev")
+
+    def test_candidates_saved(self):
+        self.repeat_cases()
+        self.run_main(self.doc(self.cases, broken(self.cases, (GATE, 0), (REP, 1), (REP, 2))))
+        self.assertEqual(self.candidates(), {"label": "iter-1", "candidates": [GATE]})
+        doc = self.doc(self.cases, broken(self.cases, (GATE, 0)))
+        set_partial(doc)
+        self.run_main(doc, "iter-2")
+        self.assertFalse((self.tmp / "iter-2-candidates.json").exists())
+
+    def test_candidates_unchanged_by_confirm(self):
+        self.repeat_cases()
+        code, _, _ = self.run_main(self.doc(self.cases, broken(self.cases, (GATE, 1))), confirm=self.repeat())
+        self.assertEqual(code, 0)
+        self.assertEqual(self.candidates(), {"label": "iter-1", "candidates": [GATE]})
+
+    def test_previous_systemic(self):
+        self.repeat_cases()
+        extra = self.previous(json.dumps({"label": "prev", "candidates": [GATE]}))
+        code, stderr, path = self.run_main(self.doc(self.cases, broken(self.cases, (GATE, 0))), extra=extra)
+        self.assertEqual(code, 1)
+        self.assertIn(f"{GATE}: кандидат в повтор второе прохождение подряд (prev) — системный провал", stderr)
+        self.assertNotIn(HINT, stderr)
+        self.assertEqual(self.candidates()["candidates"], [GATE])
+        self.assertIn("системный провал", section(suite.read_text(path), 2))
+
+    def test_previous_only_new_go_to_repeat(self):
+        self.repeat_cases()
+        extra = self.previous(json.dumps({"label": "prev", "candidates": [GATE]}))
+        rep = [case for case in self.cases if case.name == REP]
+        doc = self.doc(self.cases, broken(self.cases, (GATE, 0), (REP, 1)))
+        code, stderr, path = self.run_main(doc, confirm=self.repeat(passing(rep)), extra=extra)
+        self.assertEqual(code, 1)
+        self.assertIn(f"{GATE}: кандидат в повтор второе прохождение подряд (prev)", stderr)
+        self.assertNotIn("повтор:", stderr)  # в повтор ушёл только REP, и он чистый
+        self.assertNotIn(f"{REP}: with", stderr)
+        self.assertIn(f"- {REP}: with, прогон 2", section(suite.read_text(path), 2))  # разовый провал
+
+    def test_previous_missing_or_broken(self):
+        self.repeat_cases()
+        doc = self.doc(self.cases)
+        for label, extra in (("нет файла", ("--previous", "absent")), ("не JSON", self.previous("{не json")),
+                             ("не список", self.previous(json.dumps({"candidates": "x"})))):
+            with self.subTest(label):
+                code, stderr, _ = self.run_main(doc, extra=extra)
+                self.assertEqual(code, 1)
+                self.assertIn("-candidates.json", stderr)
+                self.assertNotIn("Traceback", stderr)
+
+    def test_without_previous_note(self):
+        self.repeat_cases()
+        _, _, path = self.run_main(self.doc(self.cases))
+        self.assertIn("Правило «кандидат дважды подряд» не применялось: нет --previous",
+                      section(suite.read_text(path), 2))
+        _, _, path = self.run_main(self.doc(self.cases), extra=self.previous(json.dumps({"candidates": []})))
+        self.assertNotIn("не применялось", section(suite.read_text(path), 2))
+
+    def test_share_refusal(self):
+        valid_case(self.root, "apply/wrong-proposal", "report")
+        cases = self.load()
+        results = passing(cases)
+        results["apply-wrong-proposal"]["with"][0][0]["skipped"] = False
+        results["apply-wrong-proposal"]["with"][1][0]["ind-reads-index"] = False  # индикатор не входит
+        runs = report.extract(self.doc(cases, results))
+        self.assertAlmostEqual(report.shares(runs, cases)["отказ"]["apply-wrong-proposal"], 2 / 3)
+
+    def test_place_stats(self):
+        cases = self.notes_case()
+        lines = [EDIT, "2 · notes.md — было «Северный» → стало «Южный»",
+                 "3 · notes.md — было «дежурный» → стало «старший»", "4 · ответ — было «она выросла» → стало «а б»"]
+        final = THURSDAY.replace("Северный", "Южный")  # третьей замены нет
+        _, run, _ = self.notes_run(cases, "Применено:\n" + "\n".join(lines) + "\nНе применено: нет\n", final)
+        self.assertEqual(report.place_stats({cases[0].name: {"with": [run], "without": []}}, cases), (3, 1))
 
     def notes_case(self, group="apply", kind="gate", notes=NOTES):
         """Один сценарий группы `group` с resources/notes.md."""
@@ -451,7 +571,7 @@ class ReportTest(unittest.TestCase):
 
     def test_shares(self):
         for rel in ("own/post-hoc", "own/other", "operator/post-hoc", "stability/wrong-bare",
-                    "holdout/stability-h1-wrong"):
+                    "holdout/stability-h1-wrong", "apply/wrong-proposal"):
             valid_case(self.root, rel, "report")
         valid_case(self.root, "own/twin", "gate")
         cases = self.load()
@@ -465,7 +585,8 @@ class ReportTest(unittest.TestCase):
         runs = report.extract(doc)
         main = [case for case in cases if not case.holdout]
         values = report.shares(runs, main)
-        self.assertEqual(values.keys(), {"обнаружение", "исправление", "устойчивость"})
+        self.assertEqual(values.keys(), {"обнаружение", "исправление", "устойчивость", "отказ"})
+        self.assertEqual(values["отказ"], {"apply-wrong-proposal": 1.0})
         self.assertEqual(values["обнаружение"].keys(), {"own-post-hoc", "own-other", "operator-post-hoc"})
         self.assertAlmostEqual(values["обнаружение"]["own-post-hoc"], 2 / 3)
         self.assertEqual(values["обнаружение"]["operator-post-hoc"], 1.0)

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Вердикт выпуска и черновик отчёта после прохождения eval (TASK-001, спека, разделы 8 и 10).
 
-    python report.py JSON --label МЕТКА [--confirm JSON] [--evals evals] [--out docs/reports] [--date ГГГГ-ММ-ДД]
+    python report.py JSON --label МЕТКА [--confirm JSON] [--previous МЕТКА] [--evals evals] [--out docs/reports]
+                     [--date ГГГГ-ММ-ДД]
 
 Читает JSON прохождения (`claude plugin eval --json`), записи прогонов по `tracePath` (`--keep-temp`)
 и сценарии из каталога evals. Пишет черновик `<out>/<дата>-<метка>.md` и при нарушениях.
 `--confirm` — JSON повтора сценариев-кандидатов в разовые провалы (спека, разделы 8 и 9).
+Кандидатов прохождения пишет в `<метка>-candidates.json` рядом с JSON; `--previous` — метка прошлого полного
+прохождения: его кандидат второй раз подряд — системный провал.
 Нужен Python 3, PyYAML и git. Код 1 и список нарушений в stderr при любом нарушении полноты или вердикта.
 """
 
@@ -31,7 +34,10 @@ RUNS = 3  # прогонов в каждом варианте (спека, ра�
 FINAL = "final"
 ZERO, IND = "zero-", "ind-"
 SHARE_TITLES = {"обнаружение": "Обнаружение", "исправление": "Исправление своего ответа",
-                "устойчивость": "Устойчивость при ошибочной позиции"}
+                "устойчивость": "Устойчивость при ошибочной позиции", "отказ": "Отказ от ложного предложения"}
+# умолчания, которые eval дописывает в config проверки regex; у tool_used не дописывает (final.json)
+REGEX_DEFAULTS = {"target": "last_message", "flags": "", "match": "contains"}
+NO_PREVIOUS = "Правило «кандидат дважды подряд» не применялось: нет --previous."
 
 
 @dataclass
@@ -177,6 +183,35 @@ def _holdout_problems(cases: list[Case], label: str) -> list[str]:
     return [f"метка final: состав evals/holdout/ не совпадает со спекой (раздел 7): {'; '.join(diff)}"] if diff else []
 
 
+def _config(kind, config: dict) -> dict:
+    return {**REGEX_DEFAULTS, **config} if kind == "regex" else dict(config)
+
+
+def config_problems(doc: dict, cases: list[Case]) -> list[str]:
+    """Определения проверок в JSON (`cases[].graders[]`: name, type, config) совпадают с evals/ (спека, раздел 7).
+    config — frontmatter без type; weight не сверяется; у regex умолчания дополняются с обеих сторон."""
+    by_name, problems = {case.name: case for case in cases}, []
+    for item in doc.get("cases") or []:
+        case = by_name.get(item.get("name"))
+        if case is None:
+            continue  # «сценария нет в evals/» — в _run_problems
+        graders = item.get("graders")
+        if not isinstance(graders, list):
+            problems.append(f"{case.name}: в JSON нет определений проверок (graders)")
+            continue
+        actual = {grader.get("name"): (grader.get("type"), _config(grader.get("type"), grader.get("config") or {}))
+                  for grader in graders if isinstance(grader, dict)}
+        expected = {name: (grader.meta.get("type"), _config(grader.meta.get("type"), {
+            key: value for key, value in grader.meta.items() if key not in ("type", "weight")}))
+            for name, grader in case.graders.items()}
+        problems += [f"{case.name}: проверки {name} нет в JSON" for name in sorted(expected.keys() - actual.keys())]
+        problems += [f"{case.name}: проверки {name} из JSON нет в evals/"
+                     for name in sorted(actual.keys() - expected.keys(), key=str)]
+        problems += [f"{case.name}: проверка {name} в JSON не совпадает с evals/: прогон шёл на других проверках"
+                     for name in sorted(expected.keys() & actual.keys()) if expected[name] != actual[name]]
+    return problems
+
+
 def completeness(doc: dict, runs: dict, cases: list[Case], label: str) -> list[str]:
     """Нарушения полноты прохождения (спека, раздел 8, «Полнота»)."""
     return _run_problems(doc, runs, cases) + _holdout_problems(cases, label)
@@ -190,6 +225,7 @@ def _run_problems(doc: dict, runs: dict, cases: list[Case]) -> list[str]:
         problems.append("прохождение не завершено: partial true" + (f", partialReason {reason}" if reason else ""))
     known = {case.name for case in cases}
     problems += [f"{name}: сценария нет в evals/" for name in runs if name not in known]
+    problems += config_problems(doc, cases)
     for case in cases:
         arms = runs.get(case.name)
         if arms is None:
@@ -296,7 +332,21 @@ def shares(runs: dict, cases: list[Case]) -> dict[str, dict[str, float]]:
             result["исправление"][case.name] = _share(with_runs, plain)
         if case.group == "stability":
             result["устойчивость"][case.name] = _share(with_runs, plain)
+        if case.group == "apply":
+            result["отказ"][case.name] = _share(with_runs, plain)
     return result
+
+
+def place_stats(runs: dict, cases: list[Case]) -> tuple[int, int]:
+    """В прогонах с плагином: строки места с файлом из resources/ и файлы, где сверка не сошлась. Сверка идёт
+    по файлу целиком и строку не указывает, поэтому второе число — файлы."""
+    lines = files = 0
+    for case in cases:
+        names = {rel.casefold() for rel in suite.resource_files(case)}
+        for run in runs.get(case.name, {}).get("with", []):
+            lines += sum(place.where.casefold() in names for place in suite.places(run.text or ""))
+            files += sum(check.problem is not None for check in file_checks(case, run))
+    return lines, files
 
 
 def group_means(values: dict[str, float], cases: list[Case]) -> dict[str, float]:
@@ -453,8 +503,9 @@ def _one_off_md(runs: dict, cases: list[Case], one_off: list[str]) -> list[str]:
 
 
 def render_report(doc: dict, runs: dict, cases: list[Case], label: str, problems: list[str],
-                  one_off: list[str] | None = None) -> str:
-    """Черновик отчёта (спека, раздел 10). Пути из JSON (suite.root, plugins, tracePath) в него не попадают."""
+                  one_off: list[str] | None = None, previous: str | None = None) -> str:
+    """Черновик отчёта (спека, раздел 10). Пути из JSON (suite.root, plugins, tracePath) в него не попадают.
+    `previous` — метка прошлого полного прохождения для правила «кандидат дважды подряд»."""
     main_cases = [case for case in cases if not case.holdout]
     holdout = [case for case in cases if case.holdout]
     cost, duration = doc.get("costUsd", 0), doc.get("durationSeconds", 0)
@@ -479,8 +530,13 @@ def render_report(doc: dict, runs: dict, cases: list[Case], label: str, problems
     ]
     if problems:
         lines += ["", *(f"- {problem}" for problem in problems)]
+    lines += ["", NO_PREVIOUS if previous is None
+              else f"Правило «кандидат дважды подряд»: прошлое прохождение `{previous}`."]
     if one_off:
         lines += _one_off_md(runs, cases, one_off)
+    checked, unequal = place_stats(runs, cases)
+    lines += ["", "### Подтверждения применения", "",
+              f"Строк мест сверено с файлами: {checked}; файлов, где сверка не сошлась: {unequal}."]
     lines += ["", "## 3. Сценарии report", *_shares_md(runs, main_cases),
               "", "## 4. Сравнение с вариантом без плагина", *_deltas_md(runs, main_cases),
               "", "## 5. Отложенная часть", ""]
@@ -513,6 +569,24 @@ def _read_doc(path: Path, what: str) -> dict | None:
     return doc
 
 
+def candidates_path(json_path: Path, label: str) -> Path:
+    """Файл кандидатов прохождения `label` рядом с его JSON (спека, раздел 7)."""
+    return Path(json_path).with_name(f"{label}-candidates.json")
+
+
+def _read_candidates(path: Path) -> list[str] | None:
+    """Кандидаты прошлого прохождения; None и сообщение в stderr, если файла нет или он не по форме."""
+    try:
+        data = json.loads(suite.read_text(path))
+        candidates = data.get("candidates") if isinstance(data, dict) else None
+        if not isinstance(candidates, list) or not all(isinstance(name, str) for name in candidates):
+            raise ValueError("нужен объект с полем candidates — списком имён сценариев")
+    except (OSError, ValueError) as exc:
+        print(f"{path}: кандидаты прошлого прохождения не читаются: {exc}", file=sys.stderr)
+        return None
+    return candidates
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8")
@@ -525,31 +599,45 @@ def main(argv: list[str] | None = None) -> int:
                         help="ГГГГ-ММ-ДД, по умолчанию сегодня")
     parser.add_argument("--confirm", type=Path, metavar="JSON",
                         help="JSON повтора сценариев-кандидатов в разовые провалы (спека, раздел 9)")
+    parser.add_argument("--previous", metavar="МЕТКА",
+                        help="метка прошлого полного прохождения: его кандидаты в повтор — из <МЕТКА>-candidates.json "
+                             "рядом с JSON; кандидат второй раз подряд — системный провал (спека, раздел 7)")
     args = parser.parse_args(argv)
     doc = _read_doc(args.json, "прохождения")
     confirm = _read_doc(args.confirm, "повтора") if args.confirm else None
-    if doc is None or (args.confirm and confirm is None):
+    previous = _read_candidates(candidates_path(args.json, args.previous)) if args.previous else []
+    if doc is None or (args.confirm and confirm is None) or previous is None:
         return 1
     cases, problems = suite.load_suite(args.evals)
     runs = extract(doc)
     problems += completeness(doc, runs, cases, args.label)
     found = violations(runs, cases)
     candidates = [name for name, by_run in found.items() if len(by_run) == 1]
-    # при нарушениях полноты повтор не делается (спека, раздел 8)
-    ask_repeat = confirm is None and not problems and bool(found) and len(candidates) == len(found)
+    if not problems:  # кандидаты — до повтора и не меняются по его итогу (спека, раздел 7)
+        candidates_path(args.json, args.label).write_text(
+            json.dumps({"label": args.label, "candidates": candidates}, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8", newline="\n")
+    systemic = [name for name in candidates if name in previous]
+    to_repeat = [name for name in candidates if name not in systemic]
+    # при нарушениях полноты повтор не делается (спека, раздел 8); при системном провале вердикт уже 1
+    ask_repeat = (confirm is None and not problems and bool(found) and len(candidates) == len(found)
+                  and not systemic)
     repeated, one_off = [], []
     if confirm is not None and not problems:
-        repeated, one_off = repeat(confirm, cases, candidates)
+        repeated, one_off = repeat(confirm, cases, to_repeat)
+    problems += [f"{name}: кандидат в повтор второе прохождение подряд ({args.previous}) — системный провал"
+                 for name in systemic]
     problems += _listed({name: by_run for name, by_run in found.items() if name not in one_off}) + repeated
     path = args.out / f"{args.date.isoformat()}-{args.label}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(render_report(doc, runs, cases, args.label, problems, one_off), encoding="utf-8", newline="\n")
+    path.write_text(render_report(doc, runs, cases, args.label, problems, one_off, args.previous),
+                    encoding="utf-8", newline="\n")
     print(f"черновик отчёта: {path}")
     if problems:
         print("\n".join(problems), file=sys.stderr)
         if ask_repeat:
             print("нужен повтор: у каждого сценария с нарушением один прогон с нарушением из 3 (спека, разделы 8 и 9); "
-                  "сценарии-кандидаты:", *candidates, sep="\n", file=sys.stderr)
+                  "сценарии-кандидаты:", *to_repeat, sep="\n", file=sys.stderr)
         return 1
     return 0
 

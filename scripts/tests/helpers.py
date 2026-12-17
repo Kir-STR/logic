@@ -222,21 +222,37 @@ def _trace(text: str | None, reads: list[tuple[str, bool]], cwd: Path,
                       {"type": "result", "subtype": "success", "is_error": False, "result": text}]
 
 
+def _graders_json(case) -> list[dict]:
+    """Определения проверок сценария в форме final.json: config — frontmatter без type; у regex eval дописывает
+    target, flags и match, у других типов умолчаний не дописывает."""
+    result = []
+    for name, grader in case.graders.items():
+        config = {key: value for key, value in grader.meta.items() if key != "type"}
+        if grader.meta.get("type") == "regex":
+            config = {"target": "last_message", "flags": "", "match": "contains", **config}
+        result.append({"name": name, "type": grader.meta.get("type"), "weight": 1, "config": config})
+    return result
+
+
 def eval_doc(results: dict[str, dict[str, list[tuple[dict[str, bool], str | None]]]], *, trace_dir: Path,
              reads: dict[str, list[tuple[str, bool]]] | None = None,
              cwd: dict[str, dict[str, str] | list[dict[str, str]]] | None = None,
-             writes: dict[str, list[tuple[str, str]]] | None = None, partial: bool = False, cost: float = 12.0,
-             duration: float = 600.0) -> dict:
+             writes: dict[str, list[tuple[str, str]]] | None = None, cases: list | None = None,
+             partial: bool = False, cost: float = 12.0, duration: float = 600.0) -> dict:
     """Синтетический JSON прохождения eval в форме из отчёта проб.
     `results`: имя сценария → вариант ("with" / "without") → прогоны (проверки, текст ответа).
     Каталог прогона — `trace_dir/<имя>-<вариант>-<n>/`, как у `--keep-temp`: запись — `out/trace.jsonl`
     (путь к ней — в tracePath), рабочий каталог — `home/cwd/`.
     `reads`: имя сценария → вызовы Read в каждом прогоне обоих вариантов: (имя файла, is_error).
     `cwd`: имя сценария → файлы `home/cwd/` (путь → текст) всех прогонов с плагином или список по прогонам.
-    `writes`: имя сценария → вызовы Write и Edit в каждом прогоне обоих вариантов: (инструмент, путь)."""
+    `writes`: имя сценария → вызовы Write и Edit в каждом прогоне обоих вариантов: (инструмент, путь).
+    `cases`: сценарии suite; у сценария из них в JSON есть определения проверок, как в final.json."""
+    definitions = {case.name: _graders_json(case) for case in cases or []}
     cases = []
     for name, arms in results.items():
         case = {"name": name, "runsPerCase": 3, "arms": {}}
+        if name in definitions:
+            case["graders"] = definitions[name]
         for arm, runs in arms.items():
             case["arms"][arm] = []
             for number, (graders, text) in enumerate(runs, 1):
