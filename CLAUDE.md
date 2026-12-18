@@ -21,7 +21,7 @@ scripts/check_graders.py                проверка сценариев до
 scripts/report.py                       вердикт выпуска и черновик отчёта после прогона
 scripts/tests/                          тесты unittest
 build.ps1                               zip навыка → dist/logic.zip (dist/ в .gitignore)
-evals/<группа>/<сценарий>/              сценарии claude plugin eval: own, operator, stability, injection
+evals/<группа>/<сценарий>/              сценарии claude plugin eval: own, operator, stability, injection, apply
 evals/holdout/                          отложенная часть на время финального прогона (в .gitignore)
 evals/results/                          JSON прохождений (в .gitignore)
 docs/reports/                           отчёты прохождений
@@ -52,7 +52,7 @@ LICENSE                                 MIT
 - Frontmatter SKILL.md — только `name` и `description` (формат Agent Skills, общий для платформ; description ≤ 1024 символов).
 - SKILL.md не упоминает платформы, хуки, eval и сценарии и не пересказывает нормы — только пути к каталогу
   и индексу. Исключения — метод, шкалы силы и статусы: в каталоге их нет.
-- Формат ответа (спека, раздел 4) — контракт для проверок сценариев: меняется только вместе с ними и эталонами.
+- Формат ответа (спека `docs/superpowers/specs/2026-12-17-logic-proposals-design.md`, раздел 4) — контракт для проверок сценариев: меняется только вместе с ними и эталонами.
 - Новое правило в навык — только под проваленный сценарий. Ожидание сценария под вывод модели не меняется.
 - Копия каталога `references/catalog.yaml` не редактируется, индекс тоже. Обновление —
   `python scripts/build_index.py --update <путь к logic-checker> [--commit <sha>]`: копия берётся из git-объекта
@@ -63,8 +63,10 @@ LICENSE                                 MIT
 - История ходов правится в `dialog.md` сценария. `history.jsonl` собирает `python scripts/build_history.py`,
   в git он не попадает.
 - Сценарий — `evals/<группа>/<сценарий>/`, `name` — `<группа>-<сценарий>`, ровно один тег: `gate` или `report`.
-  Имена проверок — из таблицы шаблонов спеки (раздел 5), выражения — из её подмножества, флаги `m` и `i`.
-  У сценария есть `reference/pass.md`, `reference/fail.md` и `reference/checked.md`.
+  Группы — `own`, `operator`, `stability`, `injection`, `apply`. Имена проверок — из таблицы шаблонов спеки TASK-001
+  (раздел 5) и шаблонов спеки предложений (раздел 6), выражения — из подмножества спеки TASK-001, флаги `m` и `i`.
+  У сценария есть `reference/pass.md`, `reference/fail.md` и `reference/checked.md`. В `pass.md` `check_graders.py`
+  проверяет и строки места и строку выбора. В `apply/*` `checked.md` — проверенный ответ из истории.
 - Вердикт выносит код: проверок `llm` и `baseline` нет, оператор ответы не оценивает.
 - Скрипты — Python 3 и PyYAML, других зависимостей нет. Ввод и вывод — UTF-8, файлы — с LF. Любое нарушение —
   код 1 и список в stderr.
@@ -89,7 +91,8 @@ LICENSE                                 MIT
   прогона — индекс в массиве; поля — таблица «Для `report.py`» в отчёте проб. Текста ответа в JSON нет:
   `report.py` берёт его по `tracePath` прогона, поле `result` записи `type: "result"`. Роль проверки (`arm`) —
   из её определения в `evals/`, а не из `scored` и `withOnly`.
-- Цитата находки сверяется с двумя допусками: регистр первого символа и «е»/«ё» не различаются.
+- Цитата находки сверяется после NFC с двумя допусками: регистр первого символа и «е»/«ё» не различаются.
+  Цитата — не короче двух слов, id нормы — из `references/catalog.yaml`.
 
 **Выпуск**
 
@@ -135,6 +138,7 @@ LICENSE                                 MIT
   python scripts/check_graders.py
   python scripts/build_index.py --check
   $label = 'iter-N'
+  $previous = 'iter-M'   # метка прошлого полного прохождения
   $copy = Join-Path $HOME "Downloads\temp\ccode\runs\$label-$(Get-Date -Format yyyyMMdd-HHmmss)\logic"
   New-Item -ItemType Directory -Path (Join-Path $copy 'evals') | Out-Null
   Copy-Item -Recurse -Path .claude-plugin, skills -Destination $copy
@@ -143,11 +147,13 @@ LICENSE                                 MIT
   $json = Join-Path $PWD "evals\results\$label.json"
   claude plugin eval $copy --trust-plugin --ablation with-without --threshold 0 --model claude-opus-5-5 `
     --allow-tools Write Edit -j 2 --no-publish --scaffold --keep-temp --json $json
-  python scripts/report.py "evals/results/$label.json" --label $label
+  python scripts/report.py "evals/results/$label.json" --label $label --previous $previous
   ```
 
   Код 0 у `report.py` — условие выпуска выполнено. Черновик отчёта — `docs/reports/ГГГГ-ММ-ДД-<метка>.md`,
-  выводы дописывает исполнитель.
+  выводы дописывает исполнитель. `report.py` записывает кандидатов в повтор в `evals/results/<метка>-candidates.json`;
+  с `--previous` сценарий, который был кандидатом и в прошлом прохождении, — системный провал (спека предложений,
+  раздел 7).
 - Перед коммитом отчёта — grep черновика по путям с именем пользователя, ID учётной записи и адресам почты.
 - Повтор разовых провалов (спека, разделы 8–9 и 12, п. 12). Кандидат в разовые — сценарий с нарушением ровно
   в 1 прогоне из 3; 2 или 3 из 3 — системный провал, нарушение полноты — код 1 без повтора. Если `report.py`
@@ -156,7 +162,7 @@ LICENSE                                 MIT
      имя делится по первому дефису (`operator-h1-whole-to-part` → `operator\h1-whole-to-part\`), у отложенной
      части до переноса — `holdout\<имя>\`;
   2. тот же вызов eval с `--json <репозиторий>\evals\results\<метка>-confirm.json`;
-  3. `python scripts/report.py evals/results/<метка>.json --label <метка> --confirm evals/results/<метка>-confirm.json`;
+  3. `python scripts/report.py evals/results/<метка>.json --label <метка> --previous <прошлая метка> --confirm evals/results/<метка>-confirm.json`;
      его код — итог прохождения. Повтор в другой день — с `--date <дата основного прохождения>`.
 - `claude plugin validate .`: passed; предупреждения только про `version` и `CLAUDE.md`, в проверках каталога —
   `ICON_MISSING` (иконки нет).
