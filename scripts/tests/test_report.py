@@ -365,6 +365,25 @@ class ReportTest(unittest.TestCase):
                                    [("Edit", "notes.md")])
         self.assertEqual(self.verdict_of(doc, cases), [])
 
+    def test_line_separators_in_trace_keep_records(self):
+        # JSON.stringify не экранирует U+2028, U+2029 и U+0085: запись прогона делится только по \n
+        valid_case(self.root, "own/post-hoc", "report")
+        cases = self.load()
+        doc = self.doc(cases, writes={"own-post-hoc": [("Edit", "notes.md")]})
+        separators = "".join(map(chr, (0x2028, 0x2029, 0x85)))
+
+        def add_separators(records):
+            for record in records:
+                for item in (record.get("message") or {}).get("content") or []:
+                    if item.get("name") == "Edit":
+                        item["input"]["new_string"] = f"по{separators}четвергам"
+            return records
+        for run in find_case(doc, "own-post-hoc")["arms"]["with"]:
+            rewrite_trace(run, add_separators)
+        problems = self.verdict_of(doc, cases)
+        self.assertEqual(len(problems), 3, problems)
+        self.assertTrue(all(problem.endswith("проверка меняет файлы: Edit notes.md") for problem in problems))
+
     def test_write_outside_resources_in_apply(self):
         cases = self.notes_case()
         _, run, doc = self.notes_run(cases, "Не применено: 1 — строки нет\n", NOTES, [("Write", "archive/notes.md")])

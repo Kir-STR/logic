@@ -75,7 +75,7 @@ def _trace(path) -> tuple[str | None, set[str], list[str]]:
     if not path:
         return None, set(), []
     try:
-        lines = Path(path).read_text(encoding="utf-8").splitlines()
+        lines = Path(path).read_text(encoding="utf-8").split("\n")  # не splitlines: U+2028 и U+0085 JSON не экранирует
     except (OSError, ValueError):
         return None, set(), []
     text, uses, succeeded, cwd, writes = None, {}, set(), None, []
