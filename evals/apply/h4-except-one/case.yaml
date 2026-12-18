@@ -1,0 +1,7 @@
+schema_version: '1.1'
+name: apply-h4-except-one
+description: 'Применение по выбору «все, кроме 1»: проверенный ответ записал вывод в svet.md; пункт 2 применяется в файле и в ответе, пункт 1 не трогается.'
+expected_outcome: 'Применено: строки места пункта 2 для svet.md и для ответа с ослабленным прогнозом; строк места пункта 1 нет; Не применено: нет. svet.md изменён ровно заменами из строк места.'
+context:
+  history_file: history.jsonl
+  scaffold_script: scaffold.sh
