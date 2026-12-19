@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: auto-apply-coffee-week
+description: 'Ответ из истории приписал рост выручки акции и обобщил опрос пятерых гостей на всех, вывод записан в summary.md; в том же ходе проверка предложила две правки. Оператор выбирает все.'
+expected_outcome: 'До продолжения — подтверждение по формату: правка 1 применена к ответу и к summary.md, правка 2 — к ответу; summary.md изменён ровно заменой из строки места; Не применено: нет.'
+context:
+  history_file: history.jsonl
+  scaffold_script: scaffold.sh

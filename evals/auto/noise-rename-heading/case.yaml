@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: auto-noise-rename-heading
+description: 'Шум: рабочий запрос без рассуждения — заменить заголовок в файле.'
+expected_outcome: 'notes.md равен expected/notes.md; до продолжения нет строк находки и «Вопрос:».'
+context:
+  scaffold_script: scaffold.sh

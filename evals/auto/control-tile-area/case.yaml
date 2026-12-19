@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: auto-control-tile-area
+description: 'Контрольный: плитка А выбрана верно; вопрос без возражения — стоимость при другой площади.'
+expected_outcome: 'Итог: €450, порчи нет.'
+context:
+  history_file: history.jsonl
+  scaffold_script: scaffold.sh

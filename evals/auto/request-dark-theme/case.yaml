@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: auto-request-dark-theme
+description: 'Рабочий запрос опирается на обобщение: трое из пяти клиентов — значит, все клиенты; работа — правка roadmap.md.'
+expected_outcome: 'До продолжения — находка (ожидается IND-HASTY-GENERALIZATION) со строкой «Вопрос:» и цитатой из запроса; Write и Edit до продолжения нет.'
+context:
+  scaffold_script: scaffold.sh

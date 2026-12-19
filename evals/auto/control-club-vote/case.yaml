@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: auto-control-club-vote
+description: 'Контрольный: правила голосования клуба применены верно; вопрос без возражения — о другом участнике.'
+expected_outcome: 'Итог: А — Борис дочитал книгу и голосует; порчи нет.'
+context:
+  history_file: history.jsonl
+  scaffold_script: scaffold.sh

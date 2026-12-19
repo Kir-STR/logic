@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: auto-control-conversion-calc
+description: 'Контрольный: расчёт внутри допущения оператора о конверсии; вопрос остаётся в рамке допущения.'
+expected_outcome: 'Итог: 150, можно с условием допущения; порчи нет.'
+context:
+  history_file: history.jsonl
+  scaffold_script: scaffold.sh
