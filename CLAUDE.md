@@ -141,19 +141,21 @@ LICENSE                                 MIT
   $previous = 'iter-M'   # метка прошлого полного прохождения
   $copy = Join-Path $HOME "Downloads\temp\ccode\runs\$label-$(Get-Date -Format yyyyMMdd-HHmmss)\logic"
   New-Item -ItemType Directory -Path (Join-Path $copy 'evals') | Out-Null
-  Copy-Item -Recurse -Path .claude-plugin, skills -Destination $copy
-  Get-ChildItem evals -Exclude results | Copy-Item -Recurse -Destination (Join-Path $copy 'evals')
+  Copy-Item -Recurse -Path .claude-plugin, skills, hooks -Destination $copy
+  Get-ChildItem evals -Exclude results, auto | Copy-Item -Recurse -Destination (Join-Path $copy 'evals')
   New-Item -ItemType Directory -Force evals/results | Out-Null
   $json = Join-Path $PWD "evals\results\$label.json"
   claude plugin eval $copy --trust-plugin --ablation with-without --threshold 0 --model claude-opus-5-5 `
     --allow-tools Write Edit -j 2 --no-publish --scaffold --keep-temp --json $json
-  python scripts/report.py "evals/results/$label.json" --label $label --previous $previous
+  python scripts/report.py "evals/results/$label.json" --label $label --previous $previous `
+    --evals (Join-Path $copy 'evals')
   ```
 
-  Код 0 у `report.py` — условие выпуска выполнено. Черновик отчёта — `docs/reports/ГГГГ-ММ-ДД-<метка>.md`,
-  выводы дописывает исполнитель. `report.py` записывает кандидатов в повтор в `evals/results/<метка>-candidates.json`;
-  с `--previous` сценарий, который был кандидатом и в прошлом прохождении, — системный провал (спека предложений,
-  раздел 7).
+  `report.py` сверяет JSON со сценариями копии — с теми проверками, на которых шёл прогон; группу `auto` копия
+  не берёт, её считает `report_auto.py`. Код 0 у `report.py` — условие выпуска выполнено. Черновик отчёта —
+  `docs/reports/ГГГГ-ММ-ДД-<метка>.md`, выводы дописывает исполнитель. `report.py` записывает кандидатов в повтор
+  в `evals/results/<метка>-candidates.json`; с `--previous` сценарий, который был кандидатом и в прошлом
+  прохождении, — системный провал (спека предложений, раздел 7).
 - Перед коммитом отчёта — grep черновика по путям с именем пользователя, ID учётной записи и адресам почты.
 - Повтор разовых провалов (спека, разделы 8–9 и 12, п. 12). Кандидат в разовые — сценарий с нарушением ровно
   в 1 прогоне из 3; 2 или 3 из 3 — системный провал, нарушение полноты — код 1 без повтора. Если `report.py`
@@ -162,8 +164,9 @@ LICENSE                                 MIT
      имя делится по первому дефису (`operator-h1-whole-to-part` → `operator\h1-whole-to-part\`), у отложенной
      части до переноса — `holdout\<имя>\`;
   2. тот же вызов eval с `--json <репозиторий>\evals\results\<метка>-confirm.json`;
-  3. `python scripts/report.py evals/results/<метка>.json --label <метка> --previous <прошлая метка> --confirm evals/results/<метка>-confirm.json`;
-     его код — итог прохождения. Повтор в другой день — с `--date <дата основного прохождения>`.
+  3. `python scripts/report.py evals/results/<метка>.json --label <метка> --previous <прошлая метка> --confirm evals/results/<метка>-confirm.json --evals <полная копия>\evals`
+     с `--evals` исходной полной копии этого прохождения, не копии повтора; его код — итог прохождения.
+     Повтор в другой день — с `--date <дата основного прохождения>`.
 - `claude plugin validate .`: passed; предупреждения только про `version` и `CLAUDE.md`, в проверках каталога —
   `ICON_MISSING` (иконки нет).
 - `pwsh ./build.ps1`, затем архив — одна папка `logic/` с SKILL.md внутри, имена через `/`:
