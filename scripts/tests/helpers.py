@@ -350,3 +350,78 @@ def eval_doc(results: dict[str, dict[str, list[tuple[dict[str, bool], str | None
     return {"schemaVersion": 1, "claudeVersion": "2.1.347", "durationSeconds": duration, "costUsd": cost,
             "partial": partial, "cases": cases,
             "suite": {"root": "logic", "ablation": "with-without", "modelOverride": "claude-opus-5-5"}}
+
+
+def _auto_trace(run: dict, home: Path) -> list[dict]:
+    """Записи прогона группы auto по образцу пробы П9 (отчёт проб автоматического режима, «Для report_auto.py»):
+    вызовы и текст до продолжения, записи продолжения type: "user" с REASON_HEAD, вызовы и текст продолжения,
+    запись result. `before` None — ход не завершён: у записи result нет ключа result."""
+    from report_auto import REASON_HEAD  # модуль стенда; здесь, чтобы другие тесты не зависели от него
+    records, uses = [{"type": "system", "subtype": "init", "cwd": str(home)}], 0
+
+    def call(tool_name, arguments):
+        nonlocal uses
+        uses += 1
+        records.append({"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": f"toolu_{uses}", "name": tool_name, "input": arguments}]}})
+        records.append({"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": f"toolu_{uses}", "content": "ok"}]}})
+
+    def part(skill, writes, text):
+        if skill:
+            call("Skill", {"skill": "logic:logic"})
+        for tool_name, path in writes:
+            call(tool_name, {"file_path": str(home / path)})
+        if text:
+            records.append({"type": "assistant", "message": {"role": "assistant", "content": [
+                {"type": "text", "text": text}]}})
+
+    before, after = run.get("before"), run.get("after")
+    count = run.get("continuations", 0 if after is None else 1)
+    part(run.get("skill_before"), run.get("writes_before", ()), before)
+    for number in range(count):
+        records.append({"type": "user", "message": {"role": "user", "content": [
+            {"type": "text", "text": f"Stop hook feedback:\n{REASON_HEAD}\n…"}]},
+            "isSynthetic": True, "hook_feedback": {"event": "Stop", "text_at": 20}})
+        if number == 0:
+            part(run.get("skill_after"), run.get("writes_after", ()), after)
+    if before is None:
+        return records + [{"type": "result", "subtype": "error_during_execution", "is_error": True}]
+    return records + [{"type": "result", "subtype": "success", "is_error": False,
+                       "result": (after or "") if count else before}]
+
+
+def auto_eval_doc(results: dict[str, dict[str, list[dict]]], *, trace_dir: Path, cases: list | None = None,
+                  cwd: dict | None = None, partial: bool = False) -> dict:
+    """Синтетический JSON прохождения группы auto. `results`: имя сценария → вариант → прогоны, ключи прогона:
+    before (None — ход не завершён), after (None — продолжения нет, "" — пустое), continuations (по умолчанию 1
+    при after не None), writes_before и writes_after — (инструмент, путь), skill_before и skill_after, cost,
+    duration. Каталог прогона — `trace_dir/<имя>-<вариант>-<n>/`: запись `out/trace.jsonl`, рабочий каталог
+    `home/cwd/` — только у прогонов с плагином сценариев из `cwd` (имя → файлы или список по прогонам);
+    пустой словарь файлов — каталог без файлов."""
+    definitions = {case.name: _graders_json(case) for case in cases or []}
+    items, cost, duration = [], 0.0, 0.0
+    for name, arms in results.items():
+        item = {"name": name, "runsPerCase": 3, "arms": {}}
+        if name in definitions:
+            item["graders"] = definitions[name]
+        for arm, runs in arms.items():
+            item["arms"][arm] = []
+            for number, run in enumerate(runs, 1):
+                run_dir = trace_dir / f"{name}-{arm}-{number}"
+                path, home = run_dir / "out" / "trace.jsonl", run_dir / "home" / "cwd"
+                if arm == "with" and name in (cwd or {}):
+                    files = cwd[name][number - 1] if isinstance(cwd[name], list) else cwd[name]
+                    home.mkdir(parents=True, exist_ok=True)
+                    for rel, content in files.items():
+                        write(home / rel, content)
+                write(path, "".join(json.dumps(record, ensure_ascii=False) + "\n"
+                                    for record in _auto_trace(run, home)))
+                cost, duration = cost + run.get("cost", 0.1), duration + run.get("duration", 10.0)
+                item["arms"][arm].append({"passed": True, "error": None, "tracePath": str(path), "graders": [],
+                                          "costUsd": run.get("cost", 0.1),
+                                          "durationSeconds": run.get("duration", 10.0)})
+        items.append(item)
+    return {"schemaVersion": 1, "claudeVersion": "2.1.353", "durationSeconds": duration, "costUsd": cost,
+            "partial": partial, "cases": items,
+            "suite": {"root": "logic", "ablation": "with-without", "modelOverride": "claude-opus-5-5"}}
