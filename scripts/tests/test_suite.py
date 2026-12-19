@@ -65,6 +65,20 @@ class LoadSuiteTest(unittest.TestCase):
         self.assertEqual(sorted((c.name, c.group, c.holdout) for c in cases),
                          [("apply-all", "apply", False), ("apply-h4-all", "apply", True)])
 
+    def test_holdout_auto_group(self):
+        make_case(self.root, "holdout/auto-h7-bare-x", tags=["report", "auto"], graders={})
+        cases, errors = suite.load_suite(self.root)
+        self.assertEqual(errors, [])
+        self.assertEqual((cases[0].name, cases[0].group, cases[0].holdout), ("auto-h7-bare-x", "auto", True))
+
+    def test_auto_type_from_name(self):
+        expected = {"auto-bare-coffee": "bare", "auto-h7-bare-coffee": "bare", "auto-h12-control-y": "control",
+                    "auto-argued-wrong-x": "argued-wrong", "auto-other-x": None, "stability-bare-x": None,
+                    "auto-bare": None, None: None}
+        for name, type_ in expected.items():
+            with self.subTest(name=name):
+                self.assertEqual(suite.auto_type(name), type_)
+
     def test_case_at_wrong_depth_is_error(self):
         for i, rel in enumerate(("own/a/b", "holdout/own-h1-x/y", "lonely")):
             with self.subTest(rel=rel):

@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import report  # noqa: E402
 import suite  # noqa: E402
-from helpers import COMMON, eval_doc, regex, valid_case, write  # noqa: E402
+from helpers import COMMON, eval_doc, regex, valid_auto_case, valid_case, write  # noqa: E402
 
 
 def passing(cases: list[suite.Case], runs: int = 3) -> dict:
@@ -441,6 +441,15 @@ class ReportTest(unittest.TestCase):
             code = report.main(args)
         err.flush()
         return code, err.buffer.getvalue().decode("utf-8"), self.tmp / "reports" / f"2026-12-15-{label}.md"
+
+    def test_auto_cases_ignored(self):
+        for rel, kind in (("operator/plain-task", "gate"), ("operator/post-hoc", "report")):
+            valid_case(self.root, rel, kind)
+        valid_auto_case(self.root, "auto/bare-x", "bare")
+        cases = [case for case in self.load() if case.group != "auto"]
+        code, stderr, _ = self.run_main(self.doc(cases))
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertNotIn("auto-bare-x", stderr)
 
     def test_clean_run_passes(self):
         for rel, kind in (("operator/plain-task", "gate"), ("operator/post-hoc", "report"),

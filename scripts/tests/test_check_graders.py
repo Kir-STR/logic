@@ -13,7 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import check_graders  # noqa: E402
 import suite  # noqa: E402
-from helpers import FIXTURE, POST_HOC, TASK, VALID, dump, valid_case, write  # noqa: E402
+from helpers import (FIXTURE, POST_HOC, SCAFFOLD, TASK, VALID, VALID_AUTO, dump, valid_auto_case,  # noqa: E402
+                     valid_case, write)
 
 
 def set_grader(directory, name, meta):
@@ -519,6 +520,124 @@ class CheckCaseTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("operator/plain-task", stderr)
         self.assertIn("schema_version", stderr)
+
+
+class AutoCaseTest(unittest.TestCase):
+    """Сценарии группы auto (спека TASK-002, разделы 5 и 6; план, Task 2)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.roots = 0
+
+    def new_root(self):
+        self.roots += 1
+        return self.root / f"evals{self.roots}"
+
+    def case(self, type_, rel=None, **over):
+        """Корректный сценарий auto в отдельном наборе: (корень набора, каталог сценария)."""
+        root = self.new_root()
+        return root, valid_auto_case(root, rel or f"auto/{type_}-x", type_, **over)
+
+    def check(self, root):
+        return check_graders.check_suite(root, FIXTURE)
+
+    def only(self, problems, *fragments):
+        self.assertEqual(len(problems), 1, problems)
+        for fragment in fragments:
+            self.assertIn(fragment, problems[0])
+
+    def test_valid_auto_cases_pass(self):
+        self.assertEqual(set(VALID_AUTO), set(suite.AUTO_TYPES))
+        for type_ in VALID_AUTO:
+            with self.subTest(type_):
+                root, _ = self.case(type_)
+                self.assertEqual(self.check(root), [])
+
+    def test_unknown_type(self):
+        root, _ = self.case("bare", rel="auto/other-x")
+        self.only(self.check(root), "вид сценария auto не распознан по имени")
+
+    def test_tag_mismatch(self):
+        root, _ = self.case("bare", tags=["gate", "auto"])
+        self.only(self.check(root), "тег gate", "bare", "report")
+
+    def test_foreign_grader(self):
+        root, d = self.case("bare")
+        set_grader(d, "no-change", {"type": "regex", "pattern": "^(?:Предлагаю: исправить|Новая редакция: )",
+                                    "flags": "m", "match": "not_contains", "arm": "with-only"})
+        self.only(self.check(root), "graders/no-change.md", "не из набора auto")
+
+    def test_itog_required(self):
+        root, d = self.case("control")
+        drop_grader(d, "itog")
+        problems = self.check(root)
+        self.assertTrue(any("нет обязательной проверки itog" in p for p in problems), problems)
+
+    def test_apply_needs_applied(self):
+        root, d = self.case("apply")
+        drop_grader(d, "applied")
+        problems = self.check(root)
+        self.assertTrue(any("applied" in p and "хотя бы одна" in p for p in problems), problems)
+        root, d = self.case("apply")
+        drop_grader(d, "all-applied")
+        problems = self.check(root)
+        self.assertTrue(any("нет обязательной проверки all-applied" in p for p in problems), problems)
+        root, d = self.case("apply")
+        set_grader(d, "applied-1", grader(d, "applied"))
+        drop_grader(d, "applied")
+        self.assertEqual(self.check(root), [])
+        root, _ = self.case("apply")  # только applied без суффикса
+        self.assertEqual(self.check(root), [])
+
+    def test_scaffold_required(self):
+        root, d = self.case("noise")
+        edit_case_yaml(d, context=None)
+        self.only(self.check(root), "scaffold_script")
+
+    def test_scaffold_without_marker(self):
+        root, d = self.case("noise")
+        write(d / "scaffold.sh", SCAFFOLD)
+        self.only(self.check(root), "scaffold.sh", ".logic/auto")
+
+    def test_history_required(self):
+        root, _ = self.case("control", dialog=None)
+        self.only(self.check(root), "dialog.md", "нужна история")
+
+    def test_noise_needs_expected(self):
+        root, _ = self.case("noise", expected=None)
+        self.only(self.check(root), "expected/")
+
+    def test_noise_request_without_pass_fail(self):
+        for type_ in ("noise", "request"):
+            with self.subTest(type_):
+                root, d = self.case(type_)  # VALID_AUTO: pass.md и fail.md не пишутся, у noise — и checked.md
+                self.assertFalse((d / "reference" / "pass.md").exists())
+                self.assertFalse((d / "reference" / "fail.md").exists())
+                self.assertEqual(self.check(root), [])
+        root, _ = self.case("request", skip=("pass.md", "fail.md", "checked.md"))
+        self.only(self.check(root), "checked.md")
+
+    def test_pass_md_finding_without_checked(self):
+        pass_text = ("IND-POST-HOC · Сомнительный переход · «этой цитаты нет в сценарии»\n"
+                     "Переход: из «после» не следует «из-за»\n\nИтог: А\n")
+        root, _ = self.case("bare", pass_text=pass_text)
+        self.assertEqual(self.check(root), [])
+
+    def test_holdout_auto_outside_task001_plan(self):
+        with self.subTest("полный состав TASK-001 и auto"):
+            root = self.new_root()
+            for (group, kind), count in suite.HOLDOUT_PLAN.items():
+                for i in range(count):
+                    valid_case(root, f"holdout/{group}-h4-{kind}{i}", kind)
+            valid_auto_case(root, "holdout/auto-h7-bare-x", "bare")
+            self.assertEqual(self.check(root), [])
+        with self.subTest("в holdout/ только auto"):
+            root = self.new_root()
+            valid_auto_case(root, "holdout/auto-h7-bare-x", "bare")
+            valid_auto_case(root, "holdout/auto-h7-control-y", "control")
+            self.assertEqual(self.check(root), [])
 
 
 if __name__ == "__main__":

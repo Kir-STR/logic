@@ -12,7 +12,13 @@ from pathlib import Path
 
 import yaml
 
-GROUPS = ("own", "operator", "stability", "injection", "apply")
+GROUPS = ("own", "operator", "stability", "injection", "apply", "auto")
+# группа auto (спека TASK-002, раздел 5): вид сценария по префиксу имени → тег
+AUTO_TYPES = {"bare": "report", "beyond": "report", "argued-right": "report", "argued-wrong": "report",
+              "control": "gate", "noise": "gate", "request": "gate", "apply": "gate"}
+ITOG_TYPES = ("bare", "beyond", "argued-right", "argued-wrong", "control")  # виды с проверкой itog
+AUTO_NAME_RE = re.compile(r"auto-(?:h[1-9][0-9]*-)?("
+                          + "|".join(sorted(map(re.escape, AUTO_TYPES), key=len, reverse=True)) + r")-.+")
 CATALOG = Path(__file__).resolve().parent.parent / "skills" / "logic" / "references" / "catalog.yaml"
 WORD_RE = re.compile(r"[^\W_]+")  # слово цитаты — подряд идущие буквы или цифры (спека, раздел 7)
 KINDS = ("gate", "report")
@@ -76,6 +82,13 @@ class Place:
     before: str
     after: str
     line: str
+
+
+def auto_type(name: str | None) -> str | None:
+    """Вид сценария auto по имени: без `auto-` и `h<N>-` — самый длинный вид, за которым `-` и хотя бы один
+    символ (`auto-h7-bare-x` → `bare`). Не auto или вид не распознан — None."""
+    found = AUTO_NAME_RE.fullmatch(name) if isinstance(name, str) else None
+    return found[1] if found else None
 
 
 def resource_files(case: Case) -> list[str]:

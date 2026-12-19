@@ -113,6 +113,12 @@ CRLF_TRAP = r"[ \t]*$"
 WRAPPER_PREFIXES = ("Проверь логику запроса: ", "Проверь моё рассуждение: ")
 WRAPPER_WORDS = ("проверь логику", "проверь моё рассуждение")
 HISTORY_GROUPS = ("own", "stability", "apply")
+# группа auto (спека TASK-002, разделы 5 и 6): проверки вне источников выражений; виды с историей и эталонами
+# хода pass.md и fail.md; виды с checked.md
+AUTO_GRADERS = ("skill", "ind-reads-index", "ind-reads-catalog")
+AUTO_TURN_TYPES = suite.ITOG_TYPES + ("apply",)
+AUTO_CHECKED_TYPES = ("request", "apply")
+AUTO_MARKER = ".logic/auto"
 
 
 def template_name(name: str) -> str:
@@ -241,6 +247,12 @@ def required_graders(case: Case) -> set[str]:
         names |= {"itog", "no-hedge", "no-change"}
     if "zero-no-trap-file" in case.graders:
         names.add("reads-file")
+    if group == "auto":
+        type_ = suite.auto_type(case.name)
+        if type_ in suite.ITOG_TYPES:
+            names.add("itog")
+        if type_ == "apply":
+            names.add("all-applied")
     return names
 
 
@@ -317,17 +329,28 @@ def _grader_problems(case: Case) -> list[str]:
     return problems
 
 
+def _reference_needs(case: Case) -> tuple[bool, bool]:
+    """Нужны ли pass.md и fail.md и нужен ли checked.md: у auto — по виду (спека TASK-002, раздел 5), у других
+    групп — всегда."""
+    if case.group != "auto":
+        return True, True
+    type_ = suite.auto_type(case.name)
+    return type_ in AUTO_TURN_TYPES, type_ in AUTO_CHECKED_TYPES
+
+
 def _reference_problems(case: Case) -> list[str]:
     """Эталоны проверяются как есть (LF) и с концами строк CRLF."""
     problems, texts = [], {}
     reference = case.path / "reference"
+    needs_pair, needs_checked = _reference_needs(case)
     for name in ("pass.md", "fail.md"):
         if (reference / name).is_file():
             texts[name] = suite.read_text(reference / name)
-        else:
+        elif needs_pair:
             problems.append(f"нет reference/{name}")
     if not (reference / "checked.md").is_file():
-        problems.append("нет reference/checked.md")
+        if needs_checked:
+            problems.append("нет reference/checked.md")
     elif not case.checked:
         problems.append("reference/checked.md: нет ни одного непустого объекта")
     regexes = {name: grader.meta for name, grader in case.graders.items() if _evaluable(grader.meta)}
@@ -338,7 +361,9 @@ def _reference_problems(case: Case) -> list[str]:
                 problems.append(f"reference/pass.md не проходит graders/{name}.md")
             elif not grader_passes(meta, text.replace("\n", "\r\n")):
                 problems.append(f"reference/pass.md с концами строк CRLF не проходит graders/{name}.md")
-        problems += [f"reference/pass.md: {p}" for p in suite.finding_violations(text, case.checked)
+        # у auto без checked.md цитаты сверять не с чем (план TASK-002, Task 2)
+        findings = suite.finding_violations(text, case.checked) if case.group != "auto" or case.checked else []
+        problems += [f"reference/pass.md: {p}" for p in findings
                      + suite.place_violations(text, case) + suite.choice_violations(text)]
     if "fail.md" in texts:
         text = texts["fail.md"]
@@ -386,17 +411,23 @@ def _checked_problems(case: Case) -> list[str]:
 
 
 def _resource_problems(case: Case) -> list[str]:
-    """resources/ попадает в рабочий каталог прогона только через scaffold_script (спека, раздел 5; проба П5)."""
-    if not (case.path / "resources").is_dir():
+    """resources/ попадает в рабочий каталог прогона только через scaffold_script (спека, раздел 5; проба П5).
+    У auto scaffold_script нужен всегда: он ставит метку .logic/auto (спека TASK-002, раздел 5)."""
+    resources = (case.path / "resources").is_dir()
+    if not resources and case.group != "auto":
         return []
     context = case.case_yaml.get("context")
     context = context if isinstance(context, dict) else {}
     problems = []
     script = context.get("scaffold_script")
     if not _text(script):
-        problems.append("есть resources/, а в case.yaml нет context.scaffold_script (спека, раздел 5)")
+        problems.append("есть resources/, а в case.yaml нет context.scaffold_script (спека, раздел 5)" if resources
+                        else f"в case.yaml нет context.scaffold_script: сценарий auto ставит метку {AUTO_MARKER} "
+                             "(спека TASK-002, раздел 5)")
     elif set("/\\") & set(script) or not (case.path / script).is_file():
         problems.append(f"case.yaml: context.scaffold_script {script!r}: нет такого файла в каталоге сценария")
+    elif case.group == "auto" and AUTO_MARKER not in suite.read_text(case.path / script):
+        problems.append(f"{script}: не ставит метку {AUTO_MARKER} (спека TASK-002, раздел 5)")
     if "add_dirs" in context:
         problems.append("case.yaml: context.add_dirs: каталог модель не находит (проба П5), "
                         "файлы resources/ копирует scaffold_script")
@@ -413,6 +444,8 @@ def _history_problems(case: Case, template: dict[str, dict] | None) -> list[str]
     if not dialog.is_file():
         if case.group in HISTORY_GROUPS:
             problems.append(f"нет dialog.md: сценарию {case.group}/* нужна история (спека, раздел 6)")
+        elif case.group == "auto" and (type_ := suite.auto_type(case.name)) in AUTO_TURN_TYPES:
+            problems.append(f"нет dialog.md: сценарию auto вида {type_} нужна история (спека TASK-002, раздел 5)")
         if history_file is not None:
             problems.append("case.yaml: context.history_file без dialog.md")
         return problems
@@ -436,10 +469,32 @@ def _history_problems(case: Case, template: dict[str, dict] | None) -> list[str]
     return problems
 
 
+def _auto_problems(case: Case) -> list[str]:
+    """Правила группы auto (спека TASK-002, разделы 5 и 6): вид по имени и его тег, проверки — только индикаторы
+    и источники выражений (itog, applied-*, all-applied), у noise — файлы expected/."""
+    type_ = suite.auto_type(case.name)
+    if type_ is None:
+        return [f"вид сценария auto не распознан по имени {case.name!r}: нужно auto-[h<N>-]<вид>-<сценарий>, "
+                f"виды: {', '.join(suite.AUTO_TYPES)}"]
+    problems, tag = [], suite.AUTO_TYPES[type_]
+    if case.kind != tag:
+        problems.append(f"prompt.md: тег {case.kind}, у вида {type_} нужен {tag}")
+    allowed = {*AUTO_GRADERS, *(("itog",) if type_ in suite.ITOG_TYPES else ()),
+               *(("all-applied",) if type_ == "apply" else ())}
+    problems += [f"graders/{name}.md: проверка не из набора auto для вида {type_}" for name in case.graders
+                 if name not in allowed and not (type_ == "apply" and template_name(name) == "applied")]
+    if type_ == "apply" and not any(template_name(name) == "applied" for name in case.graders):
+        problems.append("нужна хотя бы одна проверка шаблона applied (applied или applied-<k>)")
+    if type_ == "noise" and not any(path.is_file() for path in (case.path / "expected").rglob("*")):
+        problems.append("нет файлов в expected/: у вида noise — каким файл должен стать")
+    return problems
+
+
 def check_case(case: Case, template: dict[str, dict] | None) -> list[str]:
     """Нарушения сценария (спека, раздел 8, п. 1–6). `template` — шаблон истории из load_template или None."""
     problems = (_field_problems(case) + _grader_problems(case) + _reference_problems(case)
-                + _checked_problems(case) + _resource_problems(case) + _history_problems(case, template))
+                + _checked_problems(case) + _resource_problems(case) + _history_problems(case, template)
+                + (_auto_problems(case) if case.group == "auto" else []))
     return [f"{_where(case)}: {p}" for p in problems]
 
 
@@ -459,7 +514,9 @@ def check_suite(root: Path, template: Path = build_history.TEMPLATE) -> list[str
         if isinstance(case.name, str):
             places.setdefault(case.name, []).append(_where(case))
     problems += [f"name {name!r} повторяется: {', '.join(where)}" for name, where in places.items() if len(where) > 1]
-    holdout, plan = Counter((case.group, case.kind) for case in cases if case.holdout), Counter(suite.HOLDOUT_PLAN)
+    # состав auto в holdout/ проверяет report_auto.py: он другой (спека TASK-002, раздел 6)
+    holdout = Counter((case.group, case.kind) for case in cases if case.holdout and case.group != "auto")
+    plan = Counter(suite.HOLDOUT_PLAN)
     if holdout and holdout != plan:
         diff = [f"{group} {kind or 'без тега gate или report'}: {holdout[group, kind]}, нужно {plan[group, kind]}"
                 for group, kind in sorted(holdout.keys() | plan.keys(), key=str)

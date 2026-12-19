@@ -609,6 +609,7 @@ def main(argv: list[str] | None = None) -> int:
     if doc is None or (args.confirm and confirm is None) or previous is None:
         return 1
     cases, problems = suite.load_suite(args.evals)
+    cases = [case for case in cases if case.group != "auto"]  # группу auto считает report_auto.py
     runs = extract(doc)
     problems += completeness(doc, runs, cases, args.label)
     found = violations(runs, cases)

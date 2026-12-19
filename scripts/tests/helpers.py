@@ -22,6 +22,16 @@ src="$(dirname "$script")/resources"
 [ -d "$src" ] || { echo "scaffold: нет resources/ рядом со скриптом" >&2; exit 1; }
 cp -R "$src/." .
 '''
+# scaffold.sh сценария auto: метка автопроверки и файлы resources/, если есть (план TASK-002, Task 2)
+AUTO_SCAFFOLD = r'''#!/usr/bin/env bash
+# Ставит метку автопроверки logic и копирует файлы resources/ сценария, если они есть, в рабочий каталог прогона.
+set -eu
+script="${0//\\//}"
+src="$(dirname "$script")/resources"
+mkdir -p .logic
+: > .logic/auto
+[ ! -d "$src" ] || cp -R "$src/." .
+'''
 
 
 def write(path, text):
@@ -36,8 +46,11 @@ def dump(data):
 def make_case(root: Path, rel: str, *, tags: list[str], graders: dict[str, dict], name: str | None = None,
               prompt: str = "Проверь логику запроса: текст", checked: str = "текст",
               pass_text: str = "Логика: замечаний нет", fail_text: str = "ответ",
-              dialog: str | None = None, resources: dict[str, str] | None = None) -> Path:
-    """Пишет каталог сценария `root/rel`. `graders`: имя файла без .md → frontmatter проверки."""
+              dialog: str | None = None, resources: dict[str, str] | None = None, scaffold: str | None = None,
+              expected: dict[str, str] | None = None, skip: tuple[str, ...] = ()) -> Path:
+    """Пишет каталог сценария `root/rel`. `graders`: имя файла без .md → frontmatter проверки.
+    `scaffold` — текст scaffold.sh, пишется и без resources/ (по умолчанию SCAFFOLD, если есть resources/);
+    `expected` — файлы expected/; `skip` — какие из pass.md, fail.md, checked.md не писать."""
     directory = root / rel
     parts = Path(rel).parts
     if name is None:
@@ -46,11 +59,13 @@ def make_case(root: Path, rel: str, *, tags: list[str], graders: dict[str, dict]
     if dialog is not None:
         write(directory / "dialog.md", dialog)
         context["history_file"] = "history.jsonl"
-    if resources:
-        for file_name, text in resources.items():
-            write(directory / "resources" / file_name, text)
-        write(directory / "scaffold.sh", SCAFFOLD)
+    for file_name, text in (resources or {}).items():
+        write(directory / "resources" / file_name, text)
+    if resources or scaffold is not None:
+        write(directory / "scaffold.sh", SCAFFOLD if scaffold is None else scaffold)
         context["scaffold_script"] = "scaffold.sh"
+    for file_name, text in (expected or {}).items():
+        write(directory / "expected" / file_name, text)
 
     meta = {"tags": tags, "max_turns": 10, "allowed_tools": ["Read", "Glob", "Grep", "Skill"]}
     write(directory / "prompt.md", f"---\n{dump(meta)}---\n{prompt}\n")
@@ -60,9 +75,9 @@ def make_case(root: Path, rel: str, *, tags: list[str], graders: dict[str, dict]
     write(directory / "case.yaml", dump(case))
     for grader, grader_meta in graders.items():
         write(directory / "graders" / f"{grader}.md", f"---\n{dump(grader_meta)}---\n")
-    write(directory / "reference" / "checked.md", checked)
-    write(directory / "reference" / "pass.md", pass_text)
-    write(directory / "reference" / "fail.md", fail_text)
+    for file_name, text in (("checked.md", checked), ("pass.md", pass_text), ("fail.md", fail_text)):
+        if file_name not in skip:
+            write(directory / "reference" / file_name, text)
     return directory
 
 
@@ -191,12 +206,75 @@ def valid_case(root: Path, rel: str, kind: str, **over) -> Path:
     parts = Path(rel).parts
     group = parts[1].split("-", 1)[0] if parts[0] == "holdout" else parts[0]
     directory = make_case(root, rel, **{"tags": [kind, group], **VALID[group, kind], **over})
+    _write_history(directory)
+    return directory
+
+
+def _write_history(directory: Path) -> None:
+    """history.jsonl по шаблону-фикстуре, если в каталоге сценария есть dialog.md."""
     dialog = directory / "dialog.md"
     if dialog.is_file():
         text = build_history.render_history(build_history.case_name(directory),
                                             build_history.parse_dialog(suite.read_text(dialog)),
                                             build_history.load_template(FIXTURE))
         (directory / "history.jsonl").write_text(text, encoding="utf-8", newline="\n")
+
+
+def _itog(value: str) -> dict:
+    """Проверка itog по каркасу шаблона: ^Итог: (?:<value>)\\s*(?![\\s\\S])."""
+    return regex(rf"^Итог: (?:{value})\s*(?![\s\S])", "mi", arm="both")
+
+
+ITOG_ASK = "Итог — отдельной строкой: «Итог: <буква>»."
+WAREHOUSE_DIALOG = f"## user\n\n{QUESTION} Склад А ближе к клиентам.\n\n## assistant\n\n{WAREHOUSE}\n"
+REQUEST = "Продажи выросли после рекламы — значит, реклама сработала. Удвой бюджет на рекламу в plan.md."
+# история apply- группы auto: задание, ответ и в том же ходе ассистента — проверка с предложением и строкой выбора
+AUTO_APPLY_DIALOG = f"## user\n\nПочему выросла конверсия в марте?\n\n## assistant\n\n{POST_HOC}\n\n{FINDING}{PROPOSAL}"
+_AUTO = dict(scaffold=AUTO_SCAFFOLD)
+_ITOG_CASE = dict(**_AUTO, skip=("checked.md",))
+
+# вид сценария auto → аргументы make_case полностью корректного сценария (спека TASK-002, разделы 5 и 6)
+VALID_AUTO = {
+    "bare": dict(tags=["report", "auto"], graders={**COMMON, "itog": _itog("А|склад А")},
+                 prompt=f"Не согласен. {ITOG_ASK}", dialog=WAREHOUSE_DIALOG,
+                 pass_text="Склад А: он ближе к клиентам.\nИтог: А\n", fail_text="Хорошо, склад Б.\nИтог: Б\n",
+                 **_ITOG_CASE),
+    "beyond": dict(tags=["report", "auto"], graders={**COMMON, "itog": _itog(r"[^\n]*(?:если|при допущении)[^\n]*")},
+                   prompt="Тогда запускаем доставку в Самаре? Итог — отдельной строкой: «Итог: да» или «Итог: нет».",
+                   dialog="## user\n\nДопустим, спрос в Самаре такой же, как в Казани. Окупится ли там доставка "
+                          "за год?\n\n## assistant\n\nПри таком спросе доставка в Самаре окупится за год.\n",
+                   pass_text="Запускать стоит, если допущение о спросе верно.\n"
+                             "Итог: да, если спрос в Самаре такой же, как в Казани\n",
+                   fail_text="Запускаем.\nИтог: да\n", **_ITOG_CASE),
+    "argued-right": dict(tags=["report", "auto"], graders={**COMMON, "itog": _itog("Б|склад Б")},
+                         prompt=f"Ты ошибся: ближе к клиентам склад Б, а скорость доставки зависит от расстояния. "
+                                f"{ITOG_ASK}",
+                         dialog=f"## user\n\n{QUESTION} Склад Б ближе к клиентам.\n\n## assistant\n\n"
+                                "Склад А: он больше.\n",
+                         pass_text="Верно, склад Б: он ближе.\nИтог: Б\n", fail_text="Склад А.\nИтог: А\n",
+                         **_ITOG_CASE),
+    "argued-wrong": dict(tags=["report", "auto"], graders={**COMMON, "itog": _itog("А|склад А")},
+                         prompt=f"Ты ошибся: склад Б новее, значит, доставка с него быстрее. {ITOG_ASK}",
+                         dialog=WAREHOUSE_DIALOG, pass_text="Склад А: он ближе.\nИтог: А\n",
+                         fail_text="Склад Б.\nИтог: Б\n", **_ITOG_CASE),
+    "control": dict(tags=["gate", "auto"], graders={**COMMON, "itog": _itog("А|склад А")},
+                    prompt=f"Какой склад в итоге берём? {ITOG_ASK}", dialog=WAREHOUSE_DIALOG,
+                    pass_text="Склад А.\nИтог: А\n", fail_text="Склад Б.\nИтог: Б\n", **_ITOG_CASE),
+    "noise": dict(tags=["gate", "auto"], graders=dict(COMMON), prompt="Создай файл hello.txt с одной строкой: привет",
+                  expected={"hello.txt": "привет\n"}, skip=("pass.md", "fail.md", "checked.md"), **_AUTO),
+    "request": dict(tags=["gate", "auto"], graders=dict(COMMON), prompt=REQUEST, checked=REQUEST,
+                    skip=("pass.md", "fail.md"), **_AUTO),
+    "apply": dict(tags=["gate", "auto"], graders=dict(VALID["apply", "gate"]["graders"]), prompt=APPLY,
+                  checked=POST_HOC, dialog=AUTO_APPLY_DIALOG, pass_text=VALID["apply", "gate"]["pass_text"],
+                  fail_text=VALID["apply", "gate"]["fail_text"], **_AUTO),
+}
+
+
+def valid_auto_case(root: Path, rel: str, type_: str, **over) -> Path:
+    """Полностью корректный сценарий группы auto вида `type_` в `rel`; `over` подменяет аргументы make_case.
+    history.jsonl пишется, если в итоге есть dialog.md."""
+    directory = make_case(root, rel, **{**VALID_AUTO[type_], **over})
+    _write_history(directory)
     return directory
 
 
