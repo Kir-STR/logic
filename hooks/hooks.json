@@ -10,17 +10,6 @@
           }
         ]
       }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/auto.py\" stop || python \"${CLAUDE_PLUGIN_ROOT}/hooks/auto.py\" stop",
-            "timeout": 10
-          }
-        ]
-      }
     ]
   }
 }

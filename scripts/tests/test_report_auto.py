@@ -1,7 +1,6 @@
 """report_auto.py: граница хода, вердикты двух хуков, мера, правило Stop-хука, калибровка, повтор
 (спека TASK-002, разделы 4 и 6; план TASK-002, Task 5)."""
 import contextlib
-import importlib.util
 import io
 import json
 import sys
@@ -144,12 +143,6 @@ class TurnTest(Base):
         turn = ra.read_turn(path)
         self.assertTrue(turn.skill_before)
         self.assertIsNone(turn.after)
-
-    def test_reason_head_matches_hook(self):
-        spec = importlib.util.spec_from_file_location("logic_auto_hook", ra.ROOT / "hooks" / "auto.py")
-        hook = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(hook)
-        self.assertEqual(ra.REASON_HEAD, hook.REASON.split("\n", 1)[0])
 
 
 class ItogTest(Base):

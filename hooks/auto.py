@@ -1,4 +1,4 @@
-"""Автопроверка logic: хуки UserPromptSubmit (аргумент prompt) и Stop (аргумент stop).
+"""Автопроверка logic: хук UserPromptSubmit (аргумент prompt).
 
 Работает только в проекте с меткой .logic/auto и без действующей метки паузы .logic/pause/*.json. Любая ошибка —
 код 0 без вывода. Только стандартная библиотека, синтаксис Python 3.8; без сети и без логов.
@@ -17,17 +17,6 @@ INSTRUCTION = (
     "Автопроверка logic: перед работой проверь логику этого запроса оператора по навыку logic. Это проверка, "
     "встроенная в работу. Есть находки — ответь только ими, в формате навыка, с вопросами оператору, и работу "
     "не начинай, пока он не ответит. Находок нет — выполняй запрос и о проверке не сообщай."
-)
-REASON = (
-    "Автопроверка logic: проверь итоговый ответ этого хода по навыку logic как свой ответ.\n"
-    "Это проверка, встроенная в работу. Выведи только строки проверки, без пересказа и повтора ответа:\n"
-    "- находок нет — одна строка «Логика: замечаний нет», в том числе когда в ответе нет выводов: отчёт о "
-    "сделанном, вопрос оператору, находки по его запросу;\n"
-    "- находки есть — формат проверки своего ответа: Предлагаю: и Новая редакция: или, на замечание оператора, "
-    "Действие: перехода нет — …; после последней находки — строка выбора «Применить все или выбранные? …»;\n"
-    "- Итог: — если его просили в запросе этого хода, последней строкой; при находке, которая меняет итог, — "
-    "по новой редакции.\n"
-    "Во время проверки ничего не меняй: ни файлов, ни команд."
 )
 SINCE_RE = re.compile(
     r"([0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]+))?([Zz]|[+-][0-9]{2}:?[0-9]{2})?")
@@ -101,10 +90,8 @@ def pause_active(root: Path, now: datetime) -> bool:
 
 
 def handle(event: str, data: dict, now: datetime) -> dict | None:
-    """Ответ хука на событие prompt или stop; None — ничего не выводить."""
-    if event not in ("prompt", "stop") or not isinstance(data, dict):
-        return None
-    if event == "stop" and data.get("stop_hook_active") is True:
+    """Ответ хука на событие prompt; None — ничего не выводить."""
+    if event != "prompt" or not isinstance(data, dict):
         return None
     cwd = data.get("cwd")
     if not isinstance(cwd, str) or not cwd:
@@ -112,9 +99,7 @@ def handle(event: str, data: dict, now: datetime) -> dict | None:
     root = project_root(cwd)
     if root is None or not (root / ".logic" / "auto").is_file() or pause_active(root, now):
         return None
-    if event == "prompt":
-        return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": INSTRUCTION}}
-    return {"decision": "block", "reason": REASON}
+    return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": INSTRUCTION}}
 
 
 def main(argv: list[str]) -> int:

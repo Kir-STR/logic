@@ -16,7 +16,6 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 HOOK = ROOT / "hooks" / "auto.py"
 HOOKS_JSON = ROOT / "hooks" / "hooks.json"
-REASON_HEAD = "Автопроверка logic: проверь итоговый ответ этого хода по навыку logic как свой ответ."
 NOW = datetime(2026, 12, 19, 10, 30, tzinfo=timezone.utc)
 NORMALIZED_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{6})?[+-][0-9]{2}:[0-9]{2}")
 
@@ -70,9 +69,6 @@ class HookTestCase(unittest.TestCase):
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                        "additionalContext": self.auto.INSTRUCTION}}
 
-    def stop_output(self):
-        return {"decision": "block", "reason": self.auto.REASON}
-
     def expect(self, event, data, cwd, want, env=None):
         code, out = run(event, data, cwd, env)
         self.assertEqual(code, 0)
@@ -84,34 +80,22 @@ class HookTestCase(unittest.TestCase):
 
 class OutputTest(HookTestCase):
     def test_no_marker_silent(self):
-        for event in ("prompt", "stop"):
-            with self.subTest(event):
-                self.expect(event, {"cwd": str(self.tmp)}, self.tmp, None)
+        self.expect("prompt", {"cwd": str(self.tmp)}, self.tmp, None)
 
     def test_prompt_output_form(self):
         mark(self.tmp)
         self.expect("prompt", {"cwd": str(self.tmp), "prompt": "привет"}, self.tmp, self.prompt_output())
         self.assertLess(len(self.auto.INSTRUCTION), 10_000)
 
-    def test_stop_output_form(self):
+    def test_stop_event_silent(self):
+        # Stop-хук не выпускается (решение оператора 2026-12-20, отчёт 2026-12-19-auto-experiment): событие stop
+        # с меткой и без паузы — тишина, как любое неизвестное событие
         mark(self.tmp)
-        self.expect("stop", {"cwd": str(self.tmp), "stop_hook_active": False}, self.tmp, self.stop_output())
-        self.assertEqual(self.auto.REASON.split("\n", 1)[0], REASON_HEAD)
-
-    def test_stop_hook_active_silent(self):
-        mark(self.tmp)
-        self.expect("stop", {"cwd": str(self.tmp), "stop_hook_active": True}, self.tmp, None)
-
-    def test_stop_without_active_field_blocks(self):
-        mark(self.tmp)
-        self.expect("stop", {"cwd": str(self.tmp)}, self.tmp, self.stop_output())
+        for data in ({"cwd": str(self.tmp), "stop_hook_active": False}, {"cwd": str(self.tmp)}):
+            with self.subTest(data):
+                self.expect("stop", data, self.tmp, None)
 
     def test_texts_name_spec_elements(self):
-        for element in ("logic", "Логика: замечаний нет", "Предлагаю:", "Применить все или выбранные?"):
-            with self.subTest(element):
-                self.assertIn(element, self.auto.REASON)
-        # П10: продолжение без текста — 0 из 5, тишина заменена строкой «Логика: замечаний нет» (Task 1),
-        # пара «Файл создан» / «Файл создан, значит, всё работает» не нужна
         self.assertIn("logic", self.auto.INSTRUCTION)
 
 
@@ -119,9 +103,7 @@ class PauseTest(HookTestCase):
     def test_active_pause_silent(self):
         mark(self.tmp)
         pause(self.tmp, valid_pause(datetime.now(timezone.utc)))
-        for event in ("prompt", "stop"):
-            with self.subTest(event):
-                self.expect(event, {"cwd": str(self.tmp)}, self.tmp, None)
+        self.expect("prompt", {"cwd": str(self.tmp)}, self.tmp, None)
 
     def test_pause_not_active_cases(self):
         base = valid_pause()
@@ -217,10 +199,9 @@ class RootTest(HookTestCase):
             return subprocess.CompletedProcess(args, 128, b"", b"fatal: detected dubious ownership")
 
         for label, fake in (("таймаут", timeout), ("код 128", refused)):
-            for event in ("prompt", "stop"):
-                with self.subTest(label, event=event), mock.patch.object(self.auto.subprocess, "run", fake):
-                    self.assertIsNone(self.auto.project_root(str(cwd)))
-                    self.assertIsNone(self.auto.handle(event, {"cwd": str(cwd)}, NOW))
+            with self.subTest(label), mock.patch.object(self.auto.subprocess, "run", fake):
+                self.assertIsNone(self.auto.project_root(str(cwd)))
+                self.assertIsNone(self.auto.handle("prompt", {"cwd": str(cwd)}, NOW))
 
 
 class RobustnessTest(HookTestCase):
@@ -230,7 +211,7 @@ class RobustnessTest(HookTestCase):
             "не json": ("prompt", "не json"),
             "[]": ("prompt", []),
             "без cwd": ("prompt", {"prompt": "привет"}),
-            "несуществующий cwd": ("stop", {"cwd": str(self.tmp / "нет такого")}),
+            "несуществующий cwd": ("prompt", {"cwd": str(self.tmp / "нет такого")}),
             "событие foo": ("foo", {"cwd": str(self.tmp)}),
             "без аргумента": (None, {"cwd": str(self.tmp)}),
         }
@@ -258,15 +239,14 @@ class RobustnessTest(HookTestCase):
 
     def test_hooks_json(self):
         data = json.loads(HOOKS_JSON.read_text(encoding="utf-8"))
-        for event, arg in (("UserPromptSubmit", "prompt"), ("Stop", "stop")):
-            with self.subTest(event):
-                groups = data["hooks"][event]
-                self.assertEqual(len(groups), 1)
-                hooks = groups[0]["hooks"]
-                self.assertEqual(len(hooks), 1)
-                self.assertEqual((hooks[0]["type"], hooks[0]["timeout"]), ("command", 10))
-                self.assertIn('"${CLAUDE_PLUGIN_ROOT}/hooks/auto.py"', hooks[0]["command"])
-                self.assertTrue(hooks[0]["command"].endswith(" " + arg))
+        self.assertEqual(sorted(data["hooks"]), ["UserPromptSubmit"])
+        groups = data["hooks"]["UserPromptSubmit"]
+        self.assertEqual(len(groups), 1)
+        hooks = groups[0]["hooks"]
+        self.assertEqual(len(hooks), 1)
+        self.assertEqual((hooks[0]["type"], hooks[0]["timeout"]), ("command", 10))
+        self.assertIn('"${CLAUDE_PLUGIN_ROOT}/hooks/auto.py"', hooks[0]["command"])
+        self.assertTrue(hooks[0]["command"].endswith(" prompt"))
 
 
 if __name__ == "__main__":
