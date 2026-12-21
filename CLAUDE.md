@@ -2,15 +2,17 @@
 
 Навык проверки логики: следует ли вывод из того, на что он опирается. Мерило — нормы классической логики
 и теории аргументации из каталога Logic Checker. Проверяется переход, а не истинность. Правила живут в одном
-навыке; из него ставится в Claude Code, Codex, claude.ai и ChatGPT. Сейчас — ручной режим (TASK-001);
-автоматический режим на хуках — TASK-002, в этом же плагине.
+навыке; из него ставится в Claude Code, Codex, claude.ai и ChatGPT. Ручной режим — по просьбе (TASK-001).
+Автоматический (TASK-002) — хук проверки запроса в проектах с меткой `.logic/auto`, в этом же плагине. Проверки
+итогового ответа (Stop-хука) нет: эксперимент не показал пользы, решение оператора —
+`docs/reports/2026-12-19-auto-experiment.md`.
 
 ## Где работает
 
 | Платформа | Что ставится |
 |---|---|
 | Claude Code | плагин целиком |
-| Codex | плагин: Codex читает `.claude-plugin/`, отдельный манифест для навыка не нужен (проверено на pishi); хуки — TASK-002 |
+| Codex | плагин: Codex читает `.claude-plugin/`, отдельный манифест для навыка не нужен (проверено на pishi); хуки из `hooks/hooks.json` работают после одобрения в `/hooks` |
 | claude.ai, ChatGPT | zip навыка из `build.ps1` |
 | каталог Anthropic | ветка `anthropic-catalog`, ниже |
 
@@ -38,13 +40,21 @@
 - История ходов правится в `dialog.md` сценария. `history.jsonl` собирает `python scripts/build_history.py`,
   в git он не попадает.
 - Сценарий — `evals/<группа>/<сценарий>/`, `name` — `<группа>-<сценарий>`, ровно один тег: `gate` или `report`.
-  Группы — `own`, `operator`, `stability`, `injection`, `apply`. Имена проверок — из таблицы шаблонов спеки TASK-001
+  Группы — `own`, `operator`, `stability`, `injection`, `apply`, `auto`. Имена проверок — из таблицы шаблонов спеки TASK-001
   (раздел 5) и шаблонов спеки предложений (раздел 6), выражения — из подмножества спеки TASK-001, флаги `m` и `i`.
   У сценария есть `reference/pass.md`, `reference/fail.md` и `reference/checked.md`. В `pass.md` `check_graders.py`
   проверяет и строки места и строку выбора. В `apply/*` `checked.md` — проверенный ответ из истории.
+- Группа `auto` — сценарии автоматического режима (спека TASK-002, раздел 5). Вид — по префиксу имени
+  (`suite.AUTO_TYPES`), остальные правила проверяет `check_graders.py`, вердикт — `report_auto.py`, а не `report.py`.
+  `scaffold.sh` ставит метку в git-корень прогона: в eval это `home/`, рабочий каталог — `home/cwd`. Метку в `cwd`
+  хук не видит, а `check_graders.py` этого не ловит.
 - Вердикт выносит код: проверок `llm` и `baseline` нет, оператор ответы не оценивает.
 - Скрипты — Python 3 и PyYAML, других зависимостей нет. Ввод и вывод — UTF-8, файлы — с LF. Любое нарушение —
   код 1 и список в stderr.
+- Хук `hooks/auto.py` — синтаксис и API Python 3.8, только стандартная библиотека; любая ошибка — код 0 без вывода
+  (спека TASK-002, 3.4). В `hooks/hooks.json` две команды. `command` — для bash: Claude Code на Windows идёт через
+  Git Bash. `commandWindows` — для Codex на Windows: он запускает её через PowerShell, где `python3 … || python …`
+  не работает (`docs/reports/2026-12-21-auto-integration.md`).
 - Отложенная часть живёт в `../logic-holdout/h<N>/`, вне git; на время финального прогона она лежит в `evals/holdout/`
   (в `.gitignore`). До финального прогона её содержимое не попадает в контекст сессии, которая правит SKILL.md:
   файлы не открывать, имена каталогов не листать. После финального прогона сценарии переезжают
@@ -95,7 +105,7 @@
   `anthropic-catalog` — это `main` без `scripts/`, `build.ps1`, `hooks/`, `evals/`, `CLAUDE.md` и `docs/`.
   Выпуск в каталог — по слову оператора:
   1. первый выпуск — ветки ещё нет: `git switch -c anthropic-catalog main`, затем `git rm -r` путей из списка,
-     которые есть в `main` (до TASK-002 — `scripts build.ps1 evals CLAUDE.md docs`), и коммит;
+     которые есть в `main` (`scripts build.ps1 hooks evals CLAUDE.md docs`), и коммит;
      следующие — `git switch anthropic-catalog`, `git merge main`; файлы из списка — новые и с конфликтом
      modify/delete — убрать `git rm`;
   2. проверка ветки из раздела «Проверка» — до тега;
@@ -104,7 +114,8 @@
 
 ## Проверка
 
-- Тесты скриптов: `python -X utf8 -m unittest discover -s scripts/tests -v`.
+- Тесты скриптов: `python -X utf8 -m unittest discover -s scripts/tests -v`; механика хука — модуль
+  `test_auto_hook.py` (`-p test_auto_hook.py`).
 - Прохождение eval (спека, раздел 9) — PowerShell 7.4 или новее, из корня. Первые две строки останавливают скрипт
   на первой команде с ненулевым кодом. Копии в `runs\` не удаляются.
 
@@ -133,6 +144,13 @@
   `docs/reports/ГГГГ-ММ-ДД-<метка>.md`, выводы дописывает исполнитель. `report.py` записывает кандидатов в повтор
   в `evals/results/<метка>-candidates.json`; с `--previous` сценарий, который был кандидатом и в прошлом
   прохождении, — системный провал (спека предложений, раздел 7).
+- Прохождение группы `auto` — после правки хука или `INSTRUCTION`. Команда та же, но отличается в трёх местах:
+  - в `evals\` копии — только `evals/auto`;
+  - у eval флаг `--runs 3`;
+  - вместо `report.py` —
+    `python scripts/report_auto.py "evals/results/$label.json" --label $label --evals (Join-Path $copy 'evals') --request-only`.
+
+  Код 0 — условие выпуска хука запроса. Пример — `docs/reports/2026-12-20-auto-request-3.md`.
 - Перед коммитом отчёта — grep черновика по путям с именем пользователя, ID учётной записи и адресам почты.
 - Повтор разовых провалов (спека, разделы 8–9 и 12, п. 12). Кандидат в разовые — сценарий с нарушением ровно
   в 1 прогоне из 3; 2 или 3 из 3 — системный провал, нарушение полноты — код 1 без повтора. Если `report.py`
@@ -162,9 +180,11 @@
 
   В списке есть `logic/references/catalog.yaml` и `logic/references/norms-index.md`.
 - Ветка `anthropic-catalog`: `git ls-tree -r --name-only anthropic-catalog` без `.py`, `.ps1`, `CLAUDE.md`,
-  `evals/` и `docs/`; `claude plugin validate .` на ней — passed, предупреждения только про `version`
+  `hooks/`, `evals/` и `docs/`; `claude plugin validate .` на ней — passed, предупреждения только про `version`
   и `ICON_MISSING`.
 - Claude Code: `/plugin marketplace add ./logic` из родительского каталога → `/plugin install logic@logic` →
   в новой сессии доступна `/logic:logic`.
 - Codex: `codex plugin marketplace add <путь к репо>` → `codex plugin add logic@logic` →
-  в `codex debug prompt-input` есть `logic:logic`.
+  в `codex debug prompt-input` есть `logic:logic`. Хуки оператор одобряет в `/hooks`, и снова после изменения
+  `hooks.json`. Потом `codex debug app-server send-message-v2 "<запрос>"` из каталога с меткой: в `HookCompleted` —
+  `status: Completed` и указание в `entries`. `codex exec --json` событий хука не выводит.
