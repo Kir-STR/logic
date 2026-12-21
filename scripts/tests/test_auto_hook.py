@@ -248,6 +248,13 @@ class RobustnessTest(HookTestCase):
         self.assertIn('"${CLAUDE_PLUGIN_ROOT}/hooks/auto.py"', hooks[0]["command"])
         self.assertTrue(hooks[0]["command"].endswith(" prompt"))
 
+    def test_hooks_json_command_windows(self):
+        """Codex на Windows запускает commandWindows через PowerShell: один вызов python, без `||` —
+        в Windows PowerShell 5.1 `||` не разбирается, а python3 в PATH может оказаться не Python."""
+        data = json.loads(HOOKS_JSON.read_text(encoding="utf-8"))
+        hook = data["hooks"]["UserPromptSubmit"][0]["hooks"][0]
+        self.assertEqual(hook.get("commandWindows"), 'python "${CLAUDE_PLUGIN_ROOT}/hooks/auto.py" prompt')
+
 
 if __name__ == "__main__":
     unittest.main()
