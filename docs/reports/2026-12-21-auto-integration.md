@@ -123,6 +123,8 @@ Claude Code 2.1.353, копия через `--plugin-dir`, проект с ме�
 - с Python — статус хука 0, указание есть;
 - без Python в PATH — статус 0, указания нет.
 
-В Codex новая `commandWindows` вживую не проверялась: для этого нужно переустановить плагин и снова одобрить хуки в `/hooks`.
+Codex 0.179.0 (обновился с 0.172.0), плагин переустановлен из `72d4834`. Проверка — `send-message-v2` из каталога с меткой: `status: completed`, указание в `entries`. Из Git Bash — 1450 мс, из PowerShell — 1643 мс.
+
+Первое одобрение не засчиталось. Оператор одобрил хук в сессии Codex, открытой до переустановки, и Codex всё равно отвечал «plugin contents changed; hook approval required». После перезапуска Codex и нового одобрения в `/hooks` хук заработал. Одобрять после обновления плагина нужно в новой сессии.
 
 Тестовые установки — `logic@logic` в `auto-int` (Claude Code, область `local`) и `logic@logic` в Codex — не сняты. Снимаются по слову оператора: `claude plugin uninstall logic@logic --scope local` из `auto-int`, `codex plugin remove logic@logic`.

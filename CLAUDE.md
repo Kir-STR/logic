@@ -187,5 +187,5 @@
   в новой сессии доступна `/logic:logic`.
 - Codex: `codex plugin marketplace add <путь к репо>` → `codex plugin add logic@logic` →
   в `codex debug prompt-input` есть `logic:logic`. Хуки оператор одобряет в `/hooks`, и снова после изменения
-  `hooks.json`. Потом `codex debug app-server send-message-v2 "<запрос>"` из каталога с меткой: в `HookCompleted` —
+  `hooks.json` — в новой сессии Codex: одобрение в сессии, открытой до переустановки, не засчитывается. Потом `codex debug app-server send-message-v2 "<запрос>"` из каталога с меткой: в `HookCompleted` —
   `status: Completed` и указание в `entries`. `codex exec --json` событий хука не выводит.

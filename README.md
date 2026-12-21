@@ -325,7 +325,8 @@ mkdir -p .logic/pause && printf '{"by": "%s", "since": "%s", "ttl_minutes": %d}\
 **6. Codex.**
 - Хуки нужно одобрить в `/hooks`: установка плагина их не одобряет. Без одобрения хук не выполняется.
 - После обновления плагина (`codex plugin add`) с изменённым `hooks.json` Codex пишет «plugin contents changed;
-  hook approval required», и одобрять нужно снова.
+  hook approval required», и одобрять нужно снова — в новой сессии Codex. Одобрение в сессии, открытой
+  до обновления, не засчитывается.
 - Проверить, что хук сработал: `codex debug app-server send-message-v2 "<запрос>"` из каталога проекта с меткой.
   В событии `HookCompleted` должны быть `status: Completed` и указание в `entries`.
 
