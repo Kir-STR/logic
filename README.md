@@ -133,7 +133,8 @@ LAW-SUFFICIENT-GROUND · Вопрос к основанию · «Поэтому 
 | Codex CLI | плагин: Codex читает `.claude-plugin/`, отдельный манифест не нужен; автопроверка — после одобрения хуков в `/hooks` |
 | claude.ai, ChatGPT | навык (загрузка zip): только ручной режим |
 
-**Что проверено.** Релизов и листинга в каталоге Anthropic пока нет. Манифест проходит `claude plugin validate .`.
+**Что проверено.** Первый релиз — `v2026.12.21`, листинга в каталоге Anthropic пока нет. Манифест проходит
+`claude plugin validate .`.
 Прогоны проверки (`claude plugin eval`) загружали плагин из копии папки по пути, а не установкой. Установка
 через marketplace проверена при проверке автоматического режима: в Claude Code — из GitHub, с областью `local`;
 в Codex — из локальной папки (`docs/reports/2026-12-21-auto-integration.md`). Однострочная команда и установка
@@ -161,8 +162,8 @@ codex plugin add logic@logic
 
 **claude.ai и ChatGPT (веб, мобильный)**
 
-1. Соберите zip: `pwsh ./build.ps1` (нужен PowerShell 7) → `dist/logic.zip`. После первого релиза zip можно будет
-   скачать готовым: [logic.zip](https://github.com/Kir-STR/logic/releases/latest/download/logic.zip).
+1. Скачайте готовый zip последнего релиза: [logic.zip](https://github.com/Kir-STR/logic/releases/latest/download/logic.zip).
+   Или соберите сами: `pwsh ./build.ps1` (нужен PowerShell 7) → `dist/logic.zip`.
 2. Загрузите zip:
    - **claude.ai:** проверьте, что включено Settings → Capabilities → «Code execution and file creation»,
      затем Customize → Skills → загрузите zip.
