@@ -58,6 +58,32 @@ def valid_pause(now=NOW, **over):
     return data
 
 
+def git_bash():
+    """bash, которым Claude Code на Windows запускает `command`: Git Bash, а не bash.exe из System32 (WSL)."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    git = shutil.which("git")
+    for parent in Path(git).parents if git else ():
+        if (parent / "bin" / "bash.exe").is_file():
+            return str(parent / "bin" / "bash.exe")
+    return None
+
+
+def windows_shells():
+    """PowerShell, которым Codex на Windows запускает `commandWindows`: pwsh, без него — powershell (5.1)."""
+    return [shell for shell in (shutil.which("pwsh"), shutil.which("powershell")) if shell] if os.name == "nt" else []
+
+
+PYTHON_NAMES = ("python", "python3", "py")
+
+
+def without_python(path: str) -> str:
+    """PATH без каталогов, где есть python, python3 или py: исполняемые (включая заглушки WindowsApps) и файлы без
+    расширения — их находит bash, а на Windows `shutil.which` их не видит."""
+    return os.pathsep.join(p for p in path.split(os.pathsep) if p and not any(
+        shutil.which(name, path=p) or (Path(p) / name).is_file() for name in PYTHON_NAMES))
+
+
 class HookTestCase(unittest.TestCase):
     def setUp(self):
         self.auto = load()
@@ -245,15 +271,74 @@ class RobustnessTest(HookTestCase):
         hooks = groups[0]["hooks"]
         self.assertEqual(len(hooks), 1)
         self.assertEqual((hooks[0]["type"], hooks[0]["timeout"]), ("command", 10))
-        self.assertIn('"${CLAUDE_PLUGIN_ROOT}/hooks/auto.py"', hooks[0]["command"])
-        self.assertTrue(hooks[0]["command"].endswith(" prompt"))
+        self.assertIn('"${CLAUDE_PLUGIN_ROOT}/hooks/auto.py" prompt', hooks[0]["command"])
 
     def test_hooks_json_command_windows(self):
         """Codex на Windows запускает commandWindows через PowerShell: один вызов python, без `||` —
-        в Windows PowerShell 5.1 `||` не разбирается, а python3 в PATH может оказаться не Python."""
+        в Windows PowerShell 5.1 `||` не разбирается, а python3 в PATH может оказаться не Python.
+        Поведение команды в оболочках — CommandTest."""
         data = json.loads(HOOKS_JSON.read_text(encoding="utf-8"))
-        hook = data["hooks"]["UserPromptSubmit"][0]["hooks"][0]
-        self.assertEqual(hook.get("commandWindows"), 'python "${CLAUDE_PLUGIN_ROOT}/hooks/auto.py" prompt')
+        command = data["hooks"]["UserPromptSubmit"][0]["hooks"][0].get("commandWindows", "")
+        self.assertIn('python "${CLAUDE_PLUGIN_ROOT}/hooks/auto.py" prompt', command)
+        self.assertNotIn("||", command)
+        self.assertNotIn("python3", command)
+
+
+class CommandTest(HookTestCase):
+    """Команды из hooks.json — через оболочки, которыми их запускают клиенты: `command` — bash (Claude Code; на Windows
+    Git Bash), `commandWindows` — `pwsh -NoProfile -Command` или powershell (Codex на Windows). Без Python команда
+    выходит с кодом 0 и без вывода: иначе клиент сообщает об ошибке хука на каждом запросе, в каждом проекте."""
+
+    def setUp(self):
+        super().setUp()
+        hook = json.loads(HOOKS_JSON.read_text(encoding="utf-8"))["hooks"]["UserPromptSubmit"][0]["hooks"][0]
+        self.commands = []
+        bash = git_bash()
+        if bash:
+            self.commands.append(("bash", [bash, "-c", hook["command"]], "sh"))
+        for shell in windows_shells():
+            # Codex подставляет путь в текст команды; в PowerShell "${CLAUDE_PLUGIN_ROOT}" — переменная PowerShell
+            text = hook["commandWindows"].replace("${CLAUDE_PLUGIN_ROOT}", ROOT.as_posix())
+            self.commands.append((Path(shell).stem, [shell, "-NoProfile", "-Command", text], "cmd"))
+        self.assertTrue(self.commands, "предпосылка: нет ни bash, ни PowerShell")
+        mark(self.tmp)
+        self.stdin = json.dumps({"cwd": str(self.tmp), "prompt": "привет"}, ensure_ascii=False).encode("utf-8")
+
+    def shell_run(self, args, path):
+        env = dict(os.environ, PATH=path, CLAUDE_PLUGIN_ROOT=ROOT.as_posix())
+        return subprocess.run(args, input=self.stdin, capture_output=True, cwd=str(self.tmp), env=env, timeout=60)
+
+    def stub_dir(self, kind):
+        """Каталог с заглушками python и python3: пишут в stderr и выходят с кодом 49, как заглушка Microsoft Store.
+        Для bash — сценарии без расширения, для PowerShell — .cmd: файл без расширения PowerShell находит,
+        но не запускает (отчёт интеграции)."""
+        folder = self.tmp / f"stub-{kind}"
+        folder.mkdir(exist_ok=True)
+        for name in ("python", "python3"):
+            if kind == "sh":
+                path = folder / name
+                path.write_bytes(b"#!/bin/sh\necho 'Python was not found' >&2\nexit 49\n")
+                path.chmod(0o755)
+            else:
+                (folder / f"{name}.cmd").write_bytes(b"@echo Python was not found 1>&2\r\n@exit /b 49\r\n")
+        return str(folder)
+
+    def test_with_python(self):
+        path = os.pathsep.join([str(Path(sys.executable).parent), os.environ.get("PATH", "")])
+        for label, args, _ in self.commands:
+            with self.subTest(label):
+                done = self.shell_run(args, path)
+                self.assertEqual((done.returncode, done.stderr), (0, b""))
+                self.assertEqual(json.loads(done.stdout.decode("utf-8")), self.prompt_output())
+
+    def test_without_python_silent(self):
+        bare = without_python(os.environ.get("PATH", ""))
+        self.assertEqual(without_python(bare), bare, "предпосылка: python не найден по PATH")
+        for label, args, kind in self.commands:
+            for case, path in (("нет python", bare), ("заглушка", os.pathsep.join([self.stub_dir(kind), bare]))):
+                with self.subTest(f"{label}: {case}"):
+                    done = self.shell_run(args, path)
+                    self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b"", b""))
 
 
 if __name__ == "__main__":

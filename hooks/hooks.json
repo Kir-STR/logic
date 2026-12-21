@@ -5,8 +5,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/auto.py\" prompt || python \"${CLAUDE_PLUGIN_ROOT}/hooks/auto.py\" prompt",
-            "commandWindows": "python \"${CLAUDE_PLUGIN_ROOT}/hooks/auto.py\" prompt",
+            "command": "{ python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/auto.py\" prompt || python \"${CLAUDE_PLUGIN_ROOT}/hooks/auto.py\" prompt; } 2>/dev/null || true",
+            "commandWindows": "try { python \"${CLAUDE_PLUGIN_ROOT}/hooks/auto.py\" prompt 2>$null } catch {}; exit 0",
             "timeout": 10
           }
         ]

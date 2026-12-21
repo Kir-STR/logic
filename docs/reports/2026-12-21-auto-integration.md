@@ -110,4 +110,19 @@ codex exec --json --skip-git-repo-check -s read-only -C <проект> -o <по�
 - Codex на Linux и macOS. По названию поля там должен работать `command`, как в Claude Code.
 - Claude Code с установленной версией, где есть `commandWindows`: установлена `b9e3ac358d9a`. Поле проверено на копии через `--plugin-dir`.
 
+## После финального ревью
+
+Без Python прежние команды выходили с ненулевым кодом: bash — 127, PowerShell — 1, с текстом ошибки в stderr. Клиент о такой ошибке хука сообщает, и так было бы на каждом запросе, в каждом проекте, с меткой и без. Теперь обе команды обёрнуты:
+
+- `command` — `{ python3 … || python …; } 2>/dev/null || true`;
+- `commandWindows` — `try { python … 2>$null } catch {}; exit 0`.
+
+С Python вывод прежний. Без Python и с заглушкой, которая пишет в stderr и выходит с кодом 49, — код 0 без вывода. Обе команды прогоняются через Git Bash, pwsh 7 и Windows PowerShell 5.1 (`CommandTest` в `scripts/tests/test_auto_hook.py`).
+
+Claude Code 2.1.353, копия через `--plugin-dir`, проект с меткой:
+- с Python — статус хука 0, указание есть;
+- без Python в PATH — статус 0, указания нет.
+
+В Codex новая `commandWindows` вживую не проверялась: для этого нужно переустановить плагин и снова одобрить хуки в `/hooks`.
+
 Тестовые установки — `logic@logic` в `auto-int` (Claude Code, область `local`) и `logic@logic` в Codex — не сняты. Снимаются по слову оператора: `claude plugin uninstall logic@logic --scope local` из `auto-int`, `codex plugin remove logic@logic`.
