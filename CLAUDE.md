@@ -69,7 +69,7 @@
 
 **eval**
 
-- Модель — `claude-opus-5-5`. Каждое прохождение полное: все сценарии × 3 прогона × 2 варианта, с плагином
+- Модель — `claude-opus-5-6`. Каждое прохождение полное: все сценарии × 3 прогона × 2 варианта, с плагином
   и без. Прохождение дольше 10 минут — в фоне.
 - Сценариям не выдаются Bash и PowerShell (спека, раздел 12, п. 3). `--no-publish` — всегда; публикация отчёта
   eval — по слову оператора.
@@ -137,7 +137,7 @@
   Get-ChildItem evals -Exclude results, auto | Copy-Item -Recurse -Destination (Join-Path $copy 'evals')
   New-Item -ItemType Directory -Force evals/results | Out-Null
   $json = Join-Path $PWD "evals\results\$label.json"
-  claude plugin eval $copy --trust-plugin --ablation with-without --threshold 0 --model claude-opus-5-5 `
+  claude plugin eval $copy --trust-plugin --ablation with-without --threshold 0 --model claude-opus-5-6 `
     --allow-tools Write Edit -j 2 --no-publish --scaffold --keep-temp --json $json
   python scripts/report.py "evals/results/$label.json" --label $label --previous $previous `
     --evals (Join-Path $copy 'evals')
