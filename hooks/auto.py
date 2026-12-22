@@ -1,8 +1,8 @@
-"""Автопроверка logic: хук UserPromptSubmit (аргумент prompt).
+"""Автопроверка logic: хуки UserPromptSubmit (аргумент prompt) и SessionStart (аргумент start).
 
-Работает только в проекте с меткой .logic/auto и без действующей метки паузы .logic/pause/*.json. Без метки один
-раз на установку напоминает оператору, как её поставить. Любая ошибка — код 0 без вывода. Только стандартная
-библиотека, синтаксис Python 3.8; без сети и без логов.
+Запросы проверяет только в проекте с меткой .logic/auto и без действующей метки паузы .logic/pause/*.json. Если
+метки нет, при старте сессии один раз на установку напоминает оператору, как её поставить. Любая ошибка — код 0
+без вывода. Только стандартная библиотека, синтаксис Python 3.8; без сети и без логов.
 """
 from __future__ import annotations
 
@@ -105,13 +105,13 @@ def reminder() -> dict | None:
     if shown.exists():
         return None
     shown.parent.mkdir(parents=True, exist_ok=True)
-    shown.touch()  # до показа: не записалось — ошибка и молчание, а не напоминание на каждый запрос
+    shown.touch()  # до показа: не записалось — ошибка и молчание, а не напоминание в каждой сессии
     return {"systemMessage": REMINDER}
 
 
 def handle(event: str, data: dict, now: datetime) -> dict | None:
-    """Ответ хука на событие prompt; None — ничего не выводить."""
-    if event != "prompt" or not isinstance(data, dict):
+    """Ответ хука на событие prompt или start; None — ничего не выводить."""
+    if event not in ("prompt", "start") or not isinstance(data, dict):
         return None
     cwd = data.get("cwd")
     if not isinstance(cwd, str) or not cwd:
@@ -119,8 +119,11 @@ def handle(event: str, data: dict, now: datetime) -> dict | None:
     root = project_root(cwd)
     if root is None or pause_active(root, now):
         return None
-    if not (root / ".logic" / "auto").is_file():
-        return reminder()
+    marked = (root / ".logic" / "auto").is_file()
+    if event == "start":
+        return None if marked else reminder()
+    if not marked:
+        return None
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": INSTRUCTION}}
 
 

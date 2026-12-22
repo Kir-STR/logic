@@ -129,7 +129,8 @@ class OutputTest(HookTestCase):
 
 
 class ReminderTest(HookTestCase):
-    """Напоминание о метке: одно на установку плагина, только оператору и только в интерактивном Claude Code."""
+    """Напоминание о метке: одно на установку плагина, при старте сессии — на запросе его сразу сдвигает ответ модели;
+    только оператору и только в интерактивном Claude Code."""
 
     def setUp(self):
         super().setUp()
@@ -137,44 +138,48 @@ class ReminderTest(HookTestCase):
         self.project.mkdir()
         self.data = self.tmp / "data" / "logic"
 
-    def prompt(self, want, entrypoint="cli", data=None):
+    def start(self, want, entrypoint="cli", data=None, event="start"):
         env = dict(os.environ, CLAUDE_CODE_ENTRYPOINT=entrypoint, CLAUDE_PLUGIN_DATA=str(data or self.data))
-        self.expect("prompt", {"cwd": str(self.project)}, self.project, want, env)
+        self.expect(event, {"cwd": str(self.project)}, self.project, want, env)
 
     def reminder(self):
         return {"systemMessage": self.auto.REMINDER}
 
     def test_shown_once(self):
-        self.prompt(self.reminder())
-        self.prompt(None)
+        self.start(self.reminder())
+        self.start(None)
+
+    def test_request_is_silent_and_does_not_spend_it(self):
+        self.start(None, event="prompt")
+        self.start(self.reminder())
 
     def test_text_tells_what_to_ask(self):
         self.assertIn("logic", self.auto.REMINDER)
         self.assertIn("«Создай файл .logic/auto в корне проекта»", self.auto.REMINDER)
 
     def test_programmatic_run_is_silent_and_does_not_spend_it(self):
-        self.prompt(None, entrypoint="sdk-cli")
-        self.prompt(self.reminder())
+        self.start(None, entrypoint="sdk-cli")
+        self.start(self.reminder())
 
     def test_marker_and_pause_do_not_spend_it(self):
         mark(self.project)
-        self.prompt(self.prompt_output())
+        self.start(None)
         (self.project / ".logic" / "auto").unlink()
         pause(self.project, valid_pause(datetime.now(timezone.utc)))
-        self.prompt(None)
+        self.start(None)
         (self.project / ".logic" / "pause" / "test.json").unlink()
-        self.prompt(self.reminder())
+        self.start(self.reminder())
 
     def test_outside_claude_code_silent(self):
         env = dict(os.environ, CLAUDE_PLUGIN_DATA=str(self.data))
         env.pop("CLAUDE_CODE_ENTRYPOINT", None)
-        self.expect("prompt", {"cwd": str(self.project)}, self.project, None, env)
+        self.expect("start", {"cwd": str(self.project)}, self.project, None, env)
 
     def test_silent_when_showing_cannot_be_recorded(self):
-        # иначе напоминание приходило бы на каждый запрос
+        # иначе напоминание приходило бы в каждой сессии
         blocked = self.tmp / "file"
         blocked.write_bytes(b"")
-        self.prompt(None, data=blocked / "logic")
+        self.start(None, data=blocked / "logic")
 
 
 class PauseTest(HookTestCase):
@@ -317,7 +322,11 @@ class RobustnessTest(HookTestCase):
 
     def test_hooks_json(self):
         data = json.loads(HOOKS_JSON.read_text(encoding="utf-8"))
-        self.assertEqual(sorted(data["hooks"]), ["UserPromptSubmit"])
+        self.assertEqual(sorted(data["hooks"]), ["SessionStart", "UserPromptSubmit"])
+        # старт — та же команда с другим аргументом: её поведение в оболочках проверяет CommandTest
+        start = json.loads(json.dumps(data["hooks"]["UserPromptSubmit"]).replace("auto.py\\\" prompt", "auto.py\\\" start"))
+        self.assertNotEqual(start, data["hooks"]["UserPromptSubmit"])
+        self.assertEqual(data["hooks"]["SessionStart"], [{"matcher": "startup", **start[0]}])
         groups = data["hooks"]["UserPromptSubmit"]
         self.assertEqual(len(groups), 1)
         hooks = groups[0]["hooks"]

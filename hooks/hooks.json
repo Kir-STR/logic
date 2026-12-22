@@ -1,5 +1,18 @@
 {
   "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{ python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/auto.py\" start || python \"${CLAUDE_PLUGIN_ROOT}/hooks/auto.py\" start; } 2>/dev/null || true",
+            "commandWindows": "try { python \"${CLAUDE_PLUGIN_ROOT}/hooks/auto.py\" start 2>$null } catch {}; exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "UserPromptSubmit": [
       {
         "hooks": [

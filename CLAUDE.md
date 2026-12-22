@@ -52,8 +52,8 @@
 - Скрипты — Python 3 и PyYAML, других зависимостей нет. Ввод и вывод — UTF-8, файлы — с LF. Любое нарушение —
   код 1 и список в stderr.
 - Хук `hooks/auto.py` — синтаксис и API Python 3.8, только стандартная библиотека; любая ошибка — код 0 без вывода
-  (спека TASK-002, 3.4). В `hooks/hooks.json` две команды. `command` — для bash: Claude Code на Windows идёт через
-  Git Bash. `commandWindows` — для Codex на Windows: он запускает её через PowerShell, где `python3 … || python …`
+  (спека TASK-002, 3.4). В `hooks/hooks.json` у каждого события две команды. `command` — для bash:
+  Claude Code на Windows идёт через Git Bash. `commandWindows` — для Codex на Windows: он запускает её через PowerShell, где `python3 … || python …`
   не работает (`docs/reports/2026-12-21-auto-integration.md`). Обе команды и без Python выходят с кодом 0 без вывода:
   иначе клиент сообщает об ошибке хука на каждом запросе, в каждом проекте (`CommandTest` в `test_auto_hook.py`).
 - Отложенная часть живёт в `../logic-holdout/h<N>/`, вне git; на время финального прогона она лежит в `evals/holdout/`
