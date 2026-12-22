@@ -246,18 +246,16 @@ codex plugin add logic@logic
 ```powershell
 New-Item -ItemType Directory -Force .logic | Out-Null
 New-Item -ItemType File -Force .logic/auto | Out-Null
-if (-not (Test-Path .logic/.gitignore)) { Set-Content -Path .logic/.gitignore -Value 'pause/' }
 ```
 
 bash:
 
 ```bash
 mkdir -p .logic && touch .logic/auto
-[ -f .logic/.gitignore ] || echo 'pause/' > .logic/.gitignore
 ```
 
-`.logic/.gitignore` не пускает в git метки паузы (п. 5). Закоммитьте `.logic/auto` и `.logic/.gitignore` — автопроверка
-включится у всех, у кого стоит плагин. Хотите её только у себя — не коммитьте `.logic/`.
+Закоммитьте `.logic/auto` — автопроверка включится у всех, у кого стоит плагин. Хотите её только у себя —
+не коммитьте метку. Метки паузы в git не попадают (п. 5).
 
 Нужен Python 3.8 или новее, только стандартная библиотека. Без Python автопроверки нет: хук завершается без ошибки
 и ничего не делает. Ручной режим работает и без Python.
@@ -305,6 +303,8 @@ cross-model-review на время работы советников. Метка
 - Недействительная метка не учитывается: нечитаемый JSON, нет полей или они не того вида, `since` в будущем.
   Её никто не удаляет, кроме поставщика.
 - Поставщик удаляет свою метку сам. Если он упал, метку снимает TTL.
+- Рядом с меткой поставщик кладёт `.logic/pause/.gitignore` со строкой `*`, если этого файла нет. Тогда git не видит
+  ни меток, ни самого `.gitignore`, а `.logic/auto` можно закоммитить.
 - Метка действует на весь проект, на все сессии в нём.
 - Навык из одного Markdown ставит метку инструментами модели. Текущее время берётся командой, не из головы модели.
 
@@ -312,16 +312,19 @@ cross-model-review на время работы советников. Метка
 
 ```powershell
 New-Item -ItemType Directory -Force .logic/pause | Out-Null
+if (-not (Test-Path .logic/pause/.gitignore)) { Set-Content -Path .logic/pause/.gitignore -Value '*' }
 @{ by = 'my-tool'; since = (Get-Date).ToString('o'); ttl_minutes = 60 } | ConvertTo-Json | Set-Content .logic/pause/my-tool.json
 ```
 
 bash:
 
 ```bash
-mkdir -p .logic/pause && printf '{"by": "%s", "since": "%s", "ttl_minutes": %d}\n' my-tool "$(date -u +%Y-%m-%dT%H:%M:%SZ)" 60 > .logic/pause/my-tool.json
+mkdir -p .logic/pause
+[ -f .logic/pause/.gitignore ] || echo '*' > .logic/pause/.gitignore
+printf '{"by": "%s", "since": "%s", "ttl_minutes": %d}\n' my-tool "$(date -u +%Y-%m-%dT%H:%M:%SZ)" 60 > .logic/pause/my-tool.json
 ```
 
-Снять — удалить файл.
+Снять — удалить файл метки, `.gitignore` оставить.
 
 **6. Codex.**
 - Хуки нужно одобрить в `/hooks`: установка плагина их не одобряет. Без одобрения хук не выполняется.
