@@ -6,6 +6,7 @@
     "email": "kirill.bogdanov@strela.digital",
     "url": "https://github.com/Kir-STR"
   },
+  "homepage": "https://kir-str.github.io/logic/",
   "repository": "https://github.com/Kir-STR/logic",
   "license": "MIT",
   "keywords": ["logic", "reasoning", "argumentation", "логика", "аргументация"]
